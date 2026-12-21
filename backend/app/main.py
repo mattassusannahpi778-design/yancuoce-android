@@ -27,9 +27,9 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .ai_engine import (
@@ -584,13 +584,21 @@ async def list_exams(subject: str | None = None, db: AsyncSession = Depends(get_
 
 
 @app.post("/api/v1/exams/import/json")
-async def import_exam_json(req: ImportExamJsonRequest, db: AsyncSession = Depends(get_db)):
+async def import_exam_json(
+    req: ImportExamJsonRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
     paper = await persist_imported_exam(db, req.model_dump())
     return {"exam_id": paper.id, "title": paper.title, "question_count": len(req.questions)}
 
 
 @app.post("/api/v1/exams/import/markdown")
-async def import_exam_markdown(req: ImportExamMarkdownRequest, db: AsyncSession = Depends(get_db)):
+async def import_exam_markdown(
+    req: ImportExamMarkdownRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
     parsed = parse_markdown_exam(req.markdown, req.title, req.subject, req.year, req.exam_type)
     paper = await persist_imported_exam(db, parsed)
     return {"exam_id": paper.id, "title": paper.title, "question_count": len(parsed["questions"])}
@@ -602,12 +610,25 @@ async def import_exam_pdf(
     subject: str = Form("考研数学"),
     year: int = Form(2025),
     file: UploadFile = File(...),
+    admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     pdf_bytes = await file.read()
     parsed = parse_pdf_exam(pdf_bytes, title, subject, year)
     paper = await persist_imported_exam(db, parsed)
     return {"exam_id": paper.id, "title": paper.title, "question_count": len(parsed["questions"])}
+
+
+@app.delete("/api/v1/exams/{exam_id}")
+async def delete_exam_paper(
+    exam_id: str,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await db.execute(delete(ExamQuestion).where(ExamQuestion.exam_id == exam_id))
+    await db.execute(delete(ExamPaper).where(ExamPaper.id == exam_id))
+    await db.commit()
+    return {"status": "deleted", "exam_id": exam_id}
 
 
 # ---------------------------------------------------------------------------
@@ -1488,21 +1509,69 @@ async def ota_download(filename: str):
         raise HTTPException(status_code=400, detail="不支持的文件类型")
 
     expected_sha = ""
+    expected_size = 0
     if safe_name.endswith(".apk"):
         manifest = await _resolve_latest_manifest()
-        expected_sha = str(manifest.get("sha256", "")).strip()
-
-    target = await _ensure_apk_cached(safe_name, expected_sha)
-    if target is None or not target.exists():
-        raise HTTPException(status_code=404, detail="APK 安装包尚未发布或镜像同步失败")
+        expected_sha = str(manifest.get("sha256", "")).strip().lower()
+        expected_size = int(manifest.get("fileSizeBytes") or 0)
 
     media_type = (
         "application/vnd.android.package-archive"
         if safe_name.endswith(".apk")
         else "application/json"
     )
-    return FileResponse(
-        path=str(target),
-        media_type=media_type,
-        filename=safe_name,
-    )
+
+    # Fast path: already cached & hash-verified on local disk
+    for folder in (Path(settings.ota_dir), _REPO_OTA_DIR, Path(tempfile.gettempdir()) / "yancuoce_ota"):
+        p = folder / safe_name
+        if p.exists() and p.is_file() and p.stat().st_size > 0:
+            if not expected_sha or _compute_file_sha256(p) == expected_sha:
+                return FileResponse(path=str(p), media_type=media_type, filename=safe_name)
+
+    # Zero-stall streaming proxy: immediately stream bytes from GitHub to the phone
+    # with exact Content-Length while tee-saving into local SSD cache!
+    github_url = f"https://github.com/{settings.ota_github_repo}/releases/latest/download/{safe_name}"
+    cache_dir = _writable_ota_dir()
+    target = cache_dir / safe_name
+    part = cache_dir / f"{safe_name}.{uuid.uuid4().hex[:8]}.part"
+
+    client = httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(10.0, read=120.0))
+    req = client.build_request("GET", github_url)
+    upstream = await client.send(req, stream=True)
+    if upstream.status_code != 200:
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=404, detail="APK 安装包尚未发布或镜像同步失败")
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{safe_name}"',
+        "Cache-Control": "no-transform",
+    }
+    upstream_len = upstream.headers.get("content-length")
+    if upstream_len and upstream_len.isdigit():
+        headers["Content-Length"] = upstream_len
+    elif expected_size > 0:
+        headers["Content-Length"] = str(expected_size)
+
+    async def _stream_and_cache():
+        hasher = hashlib.sha256()
+        ok = False
+        try:
+            with part.open("wb") as out:
+                async for chunk in upstream.aiter_bytes(65536):
+                    out.write(chunk)
+                    hasher.update(chunk)
+                    yield chunk
+            ok = True
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+            if ok and (not expected_sha or hasher.hexdigest().lower() == expected_sha):
+                try:
+                    os.replace(part, target)
+                except Exception:
+                    part.unlink(missing_ok=True)
+            else:
+                part.unlink(missing_ok=True)
+
+    return StreamingResponse(_stream_and_cache(), media_type=media_type, headers=headers)

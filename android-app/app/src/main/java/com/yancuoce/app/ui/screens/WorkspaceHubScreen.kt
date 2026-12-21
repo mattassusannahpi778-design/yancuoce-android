@@ -72,6 +72,7 @@ fun WorkspaceHubScreen(
     onOpenSettings: () -> Unit,
     onCollectExamQuestion: (ExamQuestionEntity, ExamPaperEntity, String) -> Unit,
     onImportMarkdown: (String, String, Int, String) -> Unit,
+    onDeleteExam: (String) -> Unit,
     onRunOcr: (Bitmap, String, (String, String, String, Bitmap?) -> Unit) -> Unit,
     onCollectManualOrPhoto: (String, String, String, String, Bitmap?, () -> Unit) -> Unit,
     onOpenMistake: (String) -> Unit,
@@ -216,9 +217,11 @@ fun WorkspaceHubScreen(
                     exams = exams,
                     allQuestions = allQuestions,
                     collectedMistakes = mistakes,
+                    isAdmin = settings.isAdmin,
                     isCollecting = isCollecting,
                     onCollectQuestion = onCollectExamQuestion,
                     onImportMarkdown = onImportMarkdown,
+                    onDeleteExam = onDeleteExam,
                 )
 
                 1 -> CaptureMistakeScreen(

@@ -74,7 +74,7 @@ data class UserSettings(
     val otaManifestUrl: String = BuildConfig.OTA_MANIFEST_URL,
     val lastSyncEpochMs: Long = 0L,
     val examCategory: String = "考研", // 考研 | 高考 | 自定义
-    val targetSchool: String = "目标院校未设置", // 用户填写的目标大学/学校
+    val targetSchool: String = "", // 用户自行填写的目标大学/学校（默认留空，不预填任何名校）
     val examTargetDate: String = "", // empty -> auto next upcoming 考研/高考 date; or user-set YYYY-MM-DD
     val dioramaWeatherMode: String = "auto", // auto | storm | calm
     val onlineDailySecondsJson: String = "{}", // {"2026-12-21": 420, ...} 自动统计的真实前台在线秒数
@@ -139,7 +139,9 @@ class PreferencesStore(private val context: Context) {
             otaManifestUrl = p[Keys.OTA_MANIFEST_URL] ?: BuildConfig.OTA_MANIFEST_URL,
             lastSyncEpochMs = p[Keys.LAST_SYNC_MS] ?: 0L,
             examCategory = p[Keys.EXAM_CATEGORY] ?: "考研",
-            targetSchool = p[Keys.TARGET_SCHOOL] ?: "清华大学",
+            targetSchool = (p[Keys.TARGET_SCHOOL] ?: "").let { raw ->
+                if (raw == "清华大学" || raw == "目标院校未设置") "" else raw
+            },
             examTargetDate = p[Keys.EXAM_TARGET_DATE] ?: "",
             dioramaWeatherMode = p[Keys.DIORAMA_WEATHER_MODE] ?: "auto",
             onlineDailySecondsJson = p[Keys.ONLINE_DAILY_SECONDS_JSON] ?: "{}",

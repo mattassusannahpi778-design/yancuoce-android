@@ -1201,7 +1201,7 @@ function pick(arr) { return arr[(rnd() * arr.length) | 0]; }
 const appState = {
   examCategory: '考研',
   examShortTag: '27考研',
-  targetSchool: '清华大学',
+  targetSchool: '',
   daysRemaining: 364,
   streakDays: 0,
   dueCount: 0,
@@ -1255,7 +1255,7 @@ function drawDynamicSigns(force = false) {
     ? '900 40px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif'
     : '900 30px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
   g.fillText(tag, 84, 104);
-  const school = (appState.targetSchool || '研错策 · 24H').slice(0, 7);
+  const school = ((appState.targetSchool || '').trim() || '你的目标院校').slice(0, 7);
   g.font = school.length <= 5
     ? '800 24px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif'
     : '800 19px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';

@@ -41,7 +41,13 @@ sealed interface OtaCheckResult {
 
 sealed interface OtaDownloadState {
     data class Connecting(val mirrorHost: String) : OtaDownloadState
-    data class Downloading(val progress: Float, val downloadedBytes: Long, val totalBytes: Long, val mirrorHost: String) : OtaDownloadState
+    data class Downloading(
+        val progress: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val mirrorHost: String,
+        val speedBytesPerSec: Long = 0L,
+    ) : OtaDownloadState
     data object VerifyingChecksum : OtaDownloadState
     data class ReadyToInstall(val apkFile: File) : OtaDownloadState
     data class Error(val message: String) : OtaDownloadState
@@ -155,7 +161,11 @@ class OtaUpdateManager {
                     val body = resp.body ?: return@use
                     val total = body.contentLength().takeIf { it > 0 } ?: manifest.fileSizeBytes
                     var downloaded = 0L
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(32 * 1024)
+                    val startNs = System.nanoTime()
+                    var lastEmitNs = 0L
+                    // Immediately show 0% progress bar the moment HTTP 200 headers arrive
+                    emit(OtaDownloadState.Downloading(0f, 0L, total, host, 0L))
                     body.byteStream().use { input ->
                         FileOutputStream(targetApk).use { output ->
                             while (true) {
@@ -163,11 +173,28 @@ class OtaUpdateManager {
                                 if (read == -1) break
                                 output.write(buf, 0, read)
                                 downloaded += read
-                                val progress = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                                emit(OtaDownloadState.Downloading(progress, downloaded, total, host))
+                                val nowNs = System.nanoTime()
+                                val shouldEmit = (nowNs - lastEmitNs) >= 80_000_000L || (total > 0 && downloaded >= total)
+                                if (shouldEmit) {
+                                    lastEmitNs = nowNs
+                                    val elapsedSec = ((nowNs - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                                    val speed = (downloaded / elapsedSec).toLong()
+                                    val progress = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                    emit(OtaDownloadState.Downloading(progress, downloaded, total, host, speed))
+                                }
                             }
                         }
                     }
+                    val finalElapsed = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                    emit(
+                        OtaDownloadState.Downloading(
+                            progress = 1f,
+                            downloadedBytes = downloaded,
+                            totalBytes = if (total > 0) total else downloaded,
+                            mirrorHost = host,
+                            speedBytesPerSec = (downloaded / finalElapsed).toLong(),
+                        )
+                    )
                     downloadedOk = true
                 }
                 if (downloadedOk) break

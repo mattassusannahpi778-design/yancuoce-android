@@ -307,6 +307,7 @@ class CloudApiClient {
 
     suspend fun importMarkdownExamToCloud(
         cloudBaseUrl: String,
+        authToken: String,
         title: String,
         subject: String,
         year: Int,
@@ -320,10 +321,24 @@ class CloudApiClient {
         }.toString().toRequestBody(jsonMedia)
         val req = Request.Builder()
             .url("${cloudBaseUrl.trimEnd('/')}/api/v1/exams/import/markdown")
+            .header("Authorization", "Bearer $authToken")
             .post(body)
             .build()
         val obj = json.parseToJsonElement(executeJson(req)).jsonObject
         obj["question_count"]?.jsonPrimitive?.intOrNull ?: 0
+    }
+
+    suspend fun deleteExamFromCloud(
+        cloudBaseUrl: String,
+        authToken: String,
+        examId: String,
+    ) = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${cloudBaseUrl.trimEnd('/')}/api/v1/exams/$examId")
+            .header("Authorization", "Bearer $authToken")
+            .delete()
+            .build()
+        executeJson(req)
     }
 
     /**

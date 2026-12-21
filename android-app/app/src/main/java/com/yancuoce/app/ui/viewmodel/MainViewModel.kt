@@ -53,16 +53,18 @@ import org.json.JSONObject
 
 data class AchievementItem(
     val id: String,
+    val tier: String, // 短线 | 中线 | 长线 | 彩蛋
     val title: String,
     val description: String,
     val unlocked: Boolean,
     val progressLabel: String,
+    val progressFraction: Float = if (unlocked) 1f else 0f,
 )
 
 data class DioramaStats(
     val examCategory: String = "考研",
     val examShortTag: String = "27考研",
-    val targetSchool: String = "清华大学",
+    val targetSchool: String = "",
     val examTargetDate: String = "2027-12-20",
     val daysRemaining: Int = 364,
     val streakDays: Int = 0,
@@ -139,13 +141,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isPublishingAnnualReport = _isPublishingAnnualReport.asStateFlow()
 
     val dioramaStats: StateFlow<DioramaStats> = combine(
-        settings,
-        mistakes,
+        combine(settings, mistakes, taxonomyNodes) { s, mList, nodes -> Triple(s, mList, nodes) },
         reviewLogs,
         studyDailyStats,
         _pipeEasterEggUnlocked,
-    ) { s, mList, logs, dailyList, pipeUnlocked ->
-        computeDioramaStats(s, mList, logs, dailyList, pipeUnlocked)
+    ) { (s, mList, nodes), logs, dailyList, pipeUnlocked ->
+        computeDioramaStats(s, mList, nodes, logs, dailyList, pipeUnlocked)
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -341,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun computeDioramaStats(
         s: UserSettings,
         mList: List<MistakeEntity>,
+        nodes: List<TaxonomyNodeEntity>,
         logs: List<ReviewLogEntity>,
         dailyList: List<StudyDailyStatEntity>,
         pipeUnlocked: Boolean,
@@ -410,48 +412,141 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val recurringCount = mList.count { it.isRecurringFlag }
         val clearedCount = mList.count { it.fsrsReps >= 2 && !it.isRecurringFlag }
 
+        val totalOnlineSecondsAll = dailyMap.values.sum()
+        val totalOnlineHours = totalOnlineSecondsAll / 3600f
+        val totalActiveDays = activeDates.size
+        val totalRealReviews = realReviews.size
+        val distinctTaxonomyCount = nodes.size
+
+        fun fmtHours(h: Float): String = if (h >= 10f) "${h.toInt()}" else String.format(java.util.Locale.US, "%.1f", h)
+
         val achievements = listOf(
+            // ── 短线 · 破冰启程 ──
             AchievementItem(
                 id = "first_mistake",
+                tier = "短线",
                 title = "点亮第一盏灯",
                 description = "收藏并完成首次 AI 三级错题归类",
                 unlocked = mList.isNotEmpty(),
-                progressLabel = "${mList.size.coerceAtMost(1)}/1",
+                progressLabel = "${mList.size.coerceAtMost(1)}/1 题",
+                progressFraction = (mList.size.coerceAtMost(1) / 1f),
             ),
             AchievementItem(
                 id = "daily_clear",
+                tier = "短线",
                 title = "深夜清零",
                 description = "今日有真实复习记录且待复习队列全部清零",
                 unlocked = todayReviews > 0 && dueCount == 0,
                 progressLabel = if (dueCount == 0 && todayReviews > 0) "已达成" else "待复习 $dueCount 题",
+                progressFraction = if (todayReviews > 0 && dueCount == 0) 1f else if (todayReviews > 0) 0.5f else 0f,
             ),
             AchievementItem(
                 id = "focus_30",
-                title = "加油站常客",
+                tier = "短线",
+                title = "夜站常客",
                 description = "单日 App 真实在线学习时长达到 30 分钟",
                 unlocked = todayMinutes >= 30,
                 progressLabel = "${todayMinutes.coerceAtMost(30)}/30 分钟",
+                progressFraction = (todayMinutes / 30f).coerceIn(0f, 1f),
             ),
             AchievementItem(
                 id = "streak_7",
+                tier = "短线",
                 title = "七夜连胜",
-                description = "连续 7 天保持在线学习或错题复习",
+                description = "连续 7 天保持真实在线学习或错题复习",
                 unlocked = streak >= 7,
                 progressLabel = "${streak.coerceAtMost(7)}/7 天",
+                progressFraction = (streak / 7f).coerceIn(0f, 1f),
+            ),
+
+            // ── 中线 · 稳步深耕 ──
+            AchievementItem(
+                id = "streak_30",
+                tier = "中线",
+                title = "月度守夜人",
+                description = "连续 30 天保持真实学习或复习打卡不断档",
+                unlocked = streak >= 30,
+                progressLabel = "${streak.coerceAtMost(30)}/30 天",
+                progressFraction = (streak / 30f).coerceIn(0f, 1f),
             ),
             AchievementItem(
-                id = "mistake_10",
-                title = "错题猎手",
-                description = "累计精准沉淀 10 道高价值错题",
-                unlocked = mList.size >= 10,
-                progressLabel = "${mList.size.coerceAtMost(10)}/10 题",
+                id = "hours_100",
+                tier = "中线",
+                title = "百小时蓄能",
+                description = "累计真实在线学习时长突破 100 小时",
+                unlocked = totalOnlineHours >= 100f,
+                progressLabel = "${fmtHours(totalOnlineHours.coerceAtMost(100f))}/100 小时",
+                progressFraction = (totalOnlineHours / 100f).coerceIn(0f, 1f),
             ),
+            AchievementItem(
+                id = "taxonomy_25",
+                tier = "中线",
+                title = "考点测绘师",
+                description = "累计建立 25 个精准三级高频考点坐标",
+                unlocked = distinctTaxonomyCount >= 25,
+                progressLabel = "${distinctTaxonomyCount.coerceAtMost(25)}/25 考点",
+                progressFraction = (distinctTaxonomyCount / 25f).coerceIn(0f, 1f),
+            ),
+            AchievementItem(
+                id = "reviews_100",
+                tier = "中线",
+                title = "百题斩将",
+                description = "累计完成 100 次 FSRS 真实错题回炉复习",
+                unlocked = totalRealReviews >= 100,
+                progressLabel = "${totalRealReviews.coerceAtMost(100)}/100 次",
+                progressFraction = (totalRealReviews / 100f).coerceIn(0f, 1f),
+            ),
+
+            // ── 长线 · 终局远征 ──
+            AchievementItem(
+                id = "streak_100",
+                tier = "长线",
+                title = "百日长征",
+                description = "连续 100 天坚持真实学习或错题复习",
+                unlocked = streak >= 100,
+                progressLabel = "${streak.coerceAtMost(100)}/100 天",
+                progressFraction = (streak / 100f).coerceIn(0f, 1f),
+            ),
+            AchievementItem(
+                id = "hours_500",
+                tier = "长线",
+                title = "五百小时长明灯",
+                description = "累计真实在线学习时长达到 500 小时",
+                unlocked = totalOnlineHours >= 500f,
+                progressLabel = "${fmtHours(totalOnlineHours.coerceAtMost(500f))}/500 小时",
+                progressFraction = (totalOnlineHours / 500f).coerceIn(0f, 1f),
+            ),
+            AchievementItem(
+                id = "hours_1000",
+                tier = "长线",
+                title = "千小时朝圣者",
+                description = "累计真实在线学习时长突破 1000 小时",
+                unlocked = totalOnlineHours >= 1000f,
+                progressLabel = "${fmtHours(totalOnlineHours.coerceAtMost(1000f))}/1000 小时",
+                progressFraction = (totalOnlineHours / 1000f).coerceIn(0f, 1f),
+            ),
+            AchievementItem(
+                id = "year_breaker",
+                tier = "长线",
+                title = "全年破壁者",
+                description = "累计活跃 240 天且沉淀 200 道高价值错题",
+                unlocked = totalActiveDays >= 240 && mList.size >= 200,
+                progressLabel = "${totalActiveDays.coerceAtMost(240)}/240天 · ${mList.size.coerceAtMost(200)}/200题",
+                progressFraction = (
+                    (totalActiveDays / 240f).coerceIn(0f, 1f) * 0.5f +
+                        (mList.size / 200f).coerceIn(0f, 1f) * 0.5f
+                    ),
+            ),
+
+            // ── 隐藏彩蛋 ──
             AchievementItem(
                 id = "pipe_inspector",
+                tier = "彩蛋",
                 title = "地下管网巡检员",
                 description = "隐藏彩蛋：发现并点击了底座地下的红色阀门",
                 unlocked = pipeUnlocked,
                 progressLabel = if (pipeUnlocked) "已解锁" else "探索剖面",
+                progressFraction = if (pipeUnlocked) 1f else 0f,
             ),
         )
 
@@ -653,9 +748,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importExamMarkdown(title: String, subject: String, year: Int, markdown: String) {
+        if (!settings.value.isAdmin) {
+            _toastMessage.value = "仅管理员有权导入真题卷"
+            return
+        }
         viewModelScope.launch {
-            val count = repo.importLocalMarkdownExam(title, subject, year, markdown)
-            _toastMessage.value = if (count > 0) "成功导入真题卷，共 $count 题" else "未解析到有效题目，请使用 ## 第1题 格式"
+            runCatching {
+                repo.importLocalMarkdownExam(title, subject, year, markdown)
+            }.onSuccess { count ->
+                _toastMessage.value = if (count > 0) "成功导入真题卷，共 $count 题" else "未解析到有效题目，请使用 ## 第1题 格式"
+            }.onFailure { e ->
+                _toastMessage.value = e.message ?: "导入失败"
+            }
+        }
+    }
+
+    fun deleteExamPaper(examId: String) {
+        if (!settings.value.isAdmin) {
+            _toastMessage.value = "仅管理员有权删除真题卷"
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repo.deleteExamPaper(examId) }
+                .onSuccess { _toastMessage.value = "已删除该试卷" }
+                .onFailure { e -> _toastMessage.value = e.message ?: "删除失败" }
         }
     }
 

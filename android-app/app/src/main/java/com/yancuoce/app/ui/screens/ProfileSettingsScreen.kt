@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -53,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -830,16 +832,135 @@ fun OtaUpdateDialog(
                 }
                 when (downloadState) {
                     is OtaDownloadState.Connecting -> {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("正在连接加速节点 ${downloadState.mirrorHost}…", style = MaterialTheme.typography.labelSmall, color = palette.prussianCobalt)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.paperRecessed,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "正在建立下载通道…",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.prussianCobalt,
+                                    )
+                                    Text(
+                                        downloadState.mirrorHost,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.inkMuted,
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape),
+                                    color = palette.prussianCobalt,
+                                    trackColor = palette.hairline,
+                                )
+                            }
+                        }
                     }
                     is OtaDownloadState.Downloading -> {
-                        LinearProgressIndicator(progress = { downloadState.progress }, modifier = Modifier.fillMaxWidth())
-                        Text("正在从 ${downloadState.mirrorHost} 拉取更新包 (${(downloadState.progress * 100).toInt()}%)…", style = MaterialTheme.typography.labelSmall)
+                        val pct = (downloadState.progress * 100).toInt().coerceIn(0, 100)
+                        val dlMb = String.format(Locale.US, "%.1f", downloadState.downloadedBytes / (1024.0 * 1024.0))
+                        val totalMb = if (downloadState.totalBytes > 0L) {
+                            String.format(Locale.US, "%.1f", downloadState.totalBytes / (1024.0 * 1024.0))
+                        } else {
+                            "?"
+                        }
+                        val speedLabel = when {
+                            downloadState.speedBytesPerSec >= 1024 * 1024 ->
+                                String.format(Locale.US, "%.1f MB/s", downloadState.speedBytesPerSec / (1024.0 * 1024.0))
+                            downloadState.speedBytesPerSec >= 1024 ->
+                                "${downloadState.speedBytesPerSec / 1024} KB/s"
+                            else -> "测速中…"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.paperRecessed,
+                            border = BorderStroke(1.dp, palette.prussianCobalt.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "正在下载更新包 · $pct%",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.prussianCobalt,
+                                    )
+                                    Text(
+                                        speedLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.jadeMastery,
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { downloadState.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape),
+                                    color = palette.prussianCobalt,
+                                    trackColor = palette.hairline,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "$dlMb MB / $totalMb MB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.inkSecondary,
+                                    )
+                                    Text(
+                                        downloadState.mirrorHost,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.inkMuted,
+                                    )
+                                }
+                            }
+                        }
                     }
                     is OtaDownloadState.VerifyingChecksum -> {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("正在校验 SHA-256 完整性…", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.paperRecessed,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "下载完成，正在校验 SHA-256 完整性…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.jadeMastery,
+                                )
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape),
+                                    color = palette.jadeMastery,
+                                    trackColor = palette.hairline,
+                                )
+                            }
+                        }
                     }
                     is OtaDownloadState.ReadyToInstall -> {
                         Text("校验通过，已唤起系统安装器。", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)

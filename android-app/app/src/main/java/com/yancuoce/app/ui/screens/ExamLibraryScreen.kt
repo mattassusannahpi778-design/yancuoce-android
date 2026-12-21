@@ -24,7 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -64,14 +66,17 @@ fun ExamLibraryScreen(
     exams: List<ExamPaperEntity>,
     allQuestions: List<ExamQuestionEntity>,
     collectedMistakes: List<MistakeEntity>,
+    isAdmin: Boolean,
     isCollecting: Boolean,
     onCollectQuestion: (ExamQuestionEntity, ExamPaperEntity, String) -> Unit,
     onImportMarkdown: (String, String, Int, String) -> Unit,
+    onDeleteExam: (String) -> Unit = {},
 ) {
     val palette = LocalEditorialColors.current
     var selectedExam by remember { mutableStateOf<ExamPaperEntity?>(null) }
     var subjectFilter by remember { mutableStateOf("全部") }
     var showImportDialog by remember { mutableStateOf(false) }
+    var pendingDeleteExam by remember { mutableStateOf<ExamPaperEntity?>(null) }
 
     val activeExam = selectedExam
     if (activeExam != null) {
@@ -110,42 +115,98 @@ fun ExamLibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "选择试卷开始演练",
+                    "历年真题库",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.inkSecondary,
                 )
-                OutlinedButton(
-                    onClick = { showImportDialog = true },
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, palette.hairline),
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("导入真题", color = palette.inkPrimary, style = MaterialTheme.typography.labelMedium)
+                if (isAdmin) {
+                    OutlinedButton(
+                        onClick = { showImportDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.hairline),
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("导入真题", color = palette.inkPrimary, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
 
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(subjects) { subj ->
-                    FilterChip(
-                        selected = subjectFilter == subj,
-                        onClick = { subjectFilter = subj },
-                        label = { Text(subj, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = palette.inkPrimary,
-                            selectedLabelColor = palette.paperElevated,
-                            containerColor = palette.paperElevated,
-                            labelColor = palette.inkSecondary,
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
+        if (exams.isNotEmpty()) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(subjects) { subj ->
+                        FilterChip(
                             selected = subjectFilter == subj,
-                            borderColor = palette.hairline,
-                            selectedBorderColor = palette.inkPrimary,
-                        ),
-                    )
+                            onClick = { subjectFilter = subj },
+                            label = { Text(subj, style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = palette.inkPrimary,
+                                selectedLabelColor = palette.paperElevated,
+                                containerColor = palette.paperElevated,
+                                labelColor = palette.inkSecondary,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = subjectFilter == subj,
+                                borderColor = palette.hairline,
+                                selectedBorderColor = palette.inkPrimary,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filteredExams.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.paperElevated,
+                    border = BorderStroke(1.dp, palette.hairline),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 38.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                            contentDescription = null,
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(
+                            text = "暂无已上传的真题卷",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = if (isAdmin) {
+                                "点击右上角「+ 导入真题」即可上传历年真题并同步至全体用户；平时也可直接切换到「录题」拍照收录错题。"
+                            } else {
+                                "真题卷将由管理员统一审核上传并自动同步至本页；你现在可以直接切换到「录题」拍照上传错题。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkMuted,
+                        )
+                        if (isAdmin) {
+                            Spacer(Modifier.height(4.dp))
+                            Button(
+                                onClick = { showImportDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.inkPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("导入第一套真题")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -191,11 +252,26 @@ fun ExamLibraryScreen(
                                 )
                             }
                         }
-                        Text(
-                            text = "共 $qCount 题 · 已藏 $collectedInExam 错题",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (collectedInExam > 0) palette.sealVermilion else palette.inkMuted,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "共 $qCount 题 · 已藏 $collectedInExam 错题",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (collectedInExam > 0) palette.sealVermilion else palette.inkMuted,
+                            )
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = { pendingDeleteExam = exam },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "删除试卷",
+                                        tint = palette.inkMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -214,12 +290,33 @@ fun ExamLibraryScreen(
         }
     }
 
-    if (showImportDialog) {
+    if (showImportDialog && isAdmin) {
         ImportExamMarkdownDialog(
             onDismiss = { showImportDialog = false },
             onConfirm = { title, subj, year, md ->
                 onImportMarkdown(title, subj, year, md)
                 showImportDialog = false
+            },
+        )
+    }
+
+    val delTarget = pendingDeleteExam
+    if (delTarget != null && isAdmin) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteExam = null },
+            title = { Text("删除真题卷") },
+            text = { Text("确认删除「${delTarget.title}」吗？已收藏到错题本的题目不会被删除。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteExam(delTarget.id)
+                        pendingDeleteExam = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.sealVermilion),
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteExam = null }) { Text("取消") }
             },
         )
     }

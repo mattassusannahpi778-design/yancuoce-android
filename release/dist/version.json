@@ -1,13 +1,15 @@
 {
-    "versionCode":  5,
-    "versionName":  "1.0.4",
+    "versionCode":  6,
+    "versionName":  "1.0.5",
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
-                      "全新上线第一页 3D 暴雨夜加油站交互成长反馈页（离线 2K 超清 + 贴近放大 + 多建筑点击互动）；新增目标院校与每年可自定义大考倒计时（考研/高考/自定义 + 原生日历）；新增永久多年度学习档案（全自动前台计时 + 月度曲线/热力图/时段分布 + 管理员通道二年度报告签发台）；清理登录页并修复昵称/账号修改同步与零降画质卡顿优化"
+                      "清理目标院校名校预设与冗余快捷日期，新增短/中/长三阶梯备考成就墙与进度条",
+                      "清理3套演示假真题卷并严格锁定仅管理员可导入与删除真题",
+                      "根治OTA下载进度条不可见问题：修复主线程观察者重建、80ms节流测速、8dp可视化进度卡片及香港服务器零等待流式加速代理"
                   ],
-    "sha256":  "8512c53b808be3ec96031aa523d671c1091250b0038a586c1d1232db24940ed0",
-    "fileSizeBytes":  13290984,
+    "sha256":  "4623a167f50f5f605638d0557ef65fd20f5cbb5990cc77c1a2782c8535f2da97",
+    "fileSizeBytes":  13307372,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

@@ -11,7 +11,7 @@ import uuid
 from typing import Any
 
 from pypdf import PdfReader
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .database import ExamPaper, ExamQuestion
@@ -147,38 +147,20 @@ SEED_EXAMS: list[dict[str, Any]] = [
 ]
 
 
+LEGACY_DEMO_EXAM_IDS = (
+    "exam-math2-2023",
+    "exam-math2-2024",
+    "exam-408-2024",
+)
+
+
 async def seed_exam_papers(db: AsyncSession) -> None:
-    existing = await db.execute(select(ExamPaper.id))
-    existing_ids = set(existing.scalars().all())
-    for exam_data in SEED_EXAMS:
-        if exam_data["id"] in existing_ids:
-            continue
-        paper = ExamPaper(
-            id=exam_data["id"],
-            title=exam_data["title"],
-            subject=exam_data["subject"],
-            year=exam_data["year"],
-            exam_type=exam_data["exam_type"],
-            description=exam_data["description"],
-            version=1,
-        )
-        db.add(paper)
-        for q in exam_data["questions"]:
-            db.add(
-                ExamQuestion(
-                    id=q["id"],
-                    exam_id=paper.id,
-                    order_num=q["order_num"],
-                    question_type=q["question_type"],
-                    stem_latex=q["stem_latex"],
-                    options_json=json.dumps(q.get("options", []), ensure_ascii=False),
-                    answer_latex=q.get("answer_latex", ""),
-                    analysis_latex=q.get("analysis_latex", ""),
-                    hint_chapter=q.get("hint_chapter", ""),
-                    hint_core_topic=q.get("hint_core_topic", ""),
-                    hint_pattern=q.get("hint_pattern", ""),
-                )
-            )
+    """
+    Purge legacy bundled demo papers so only genuine admin-uploaded past exams appear.
+    Never touches real exam papers uploaded by administrators.
+    """
+    await db.execute(delete(ExamQuestion).where(ExamQuestion.exam_id.in_(LEGACY_DEMO_EXAM_IDS)))
+    await db.execute(delete(ExamPaper).where(ExamPaper.id.in_(LEGACY_DEMO_EXAM_IDS)))
     await db.commit()
 
 

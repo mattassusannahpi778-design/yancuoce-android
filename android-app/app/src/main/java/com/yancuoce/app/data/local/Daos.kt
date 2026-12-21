@@ -82,6 +82,18 @@ interface ExamDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuestions(questions: List<ExamQuestionEntity>)
+
+    @Query("DELETE FROM exam_papers WHERE id IN (:ids)")
+    suspend fun deleteExamsByIds(ids: List<String>)
+
+    @Query("DELETE FROM exam_questions WHERE examId IN (:ids)")
+    suspend fun deleteQuestionsByExamIds(ids: List<String>)
+
+    @Query("DELETE FROM exam_papers WHERE id = :examId")
+    suspend fun deleteExamById(examId: String)
+
+    @Query("DELETE FROM exam_questions WHERE examId = :examId")
+    suspend fun deleteQuestionsByExamId(examId: String)
 }
 
 @Dao

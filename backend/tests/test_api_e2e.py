@@ -51,13 +51,34 @@ def test_full_cloud_workflow(client: TestClient):
     assert me.status_code == 200
     assert me.json()["username"] == "kaoyan_hero"
 
-    # 3. Pre-seeded past exam papers + Markdown import
+    # 3. Exam library starts clean (no fake demo papers) & import is strictly Admin-only
     exams = client.get("/api/v1/exams").json()["exams"]
-    assert len(exams) >= 3
-    q_2023_eccentric = exams[1]["questions"][0]  # 2023 or 2024 math2
+    assert exams == []
+
+    # Regular user MUST be rejected (403) when trying to import exams
+    forbid_import = client.post(
+        "/api/v1/exams/import/markdown",
+        headers=headers,
+        json={
+            "title": "普通用户非法导入测试",
+            "subject": "考研数学",
+            "year": 2025,
+            "markdown": "## 第1题 [解答题]\n测试",
+        },
+    )
+    assert forbid_import.status_code == 403
+
+    # Admin login & authorized exam import + delete
+    admin_boot = client.post(
+        "/api/v1/auth/login",
+        json={"account": "admin", "password": "admin123456"},
+    )
+    assert admin_boot.status_code == 200
+    admin_boot_headers = {"Authorization": f"Bearer {admin_boot.json()['access_token']}"}
 
     md_import = client.post(
         "/api/v1/exams/import/markdown",
+        headers=admin_boot_headers,
         json={
             "title": "2025 数学二冲刺押题卷",
             "subject": "考研数学",
@@ -72,6 +93,11 @@ def test_full_cloud_workflow(client: TestClient):
     )
     assert md_import.status_code == 200
     assert md_import.json()["question_count"] == 1
+    imported_exam_id = md_import.json()["exam_id"]
+    assert len(client.get("/api/v1/exams").json()["exams"]) == 1
+    del_resp = client.delete(f"/api/v1/exams/{imported_exam_id}", headers=admin_boot_headers)
+    assert del_resp.status_code == 200
+    assert client.get("/api/v1/exams").json()["exams"] == []
 
     # 4. Collect Mistake #1 (2023 eccentric-circle double integral) -> creates calibrated Level-3 node
     c1 = client.post(

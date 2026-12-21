@@ -225,6 +225,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                                         onOpenSettings = { navController.navigate("settings") },
                                         onCollectExamQuestion = viewModel::collectFromExamQuestion,
                                         onImportMarkdown = viewModel::importExamMarkdown,
+                                        onDeleteExam = viewModel::deleteExamPaper,
                                         onRunOcr = viewModel::runOcrOnBitmap,
                                         onCollectManualOrPhoto = viewModel::collectManualOrPhotoMistake,
                                         onOpenMistake = { id -> navController.navigate("mistake/$id") },
@@ -348,7 +349,8 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
         val activityContext = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         // Automatically launch installer the moment user returns from "Allow Unknown Sources" settings!
-        DisposableEffect(lifecycleOwner, otaDownloadState) {
+        // Key ONLY on lifecycleOwner (NOT otaDownloadState) so download progress updates never churn observers!
+        DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     viewModel.tryResumePendingOtaInstall(activityContext)

@@ -5,7 +5,6 @@ import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.data.local.ReviewLogEntity
-import com.yancuoce.app.data.local.SeedExamLibrary
 import com.yancuoce.app.data.local.StudyDailyStatEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.data.prefs.PreferencesStore
@@ -57,11 +56,16 @@ class MistakeRepository(
     fun observeMistakesByPattern(nodeId: String): Flow<List<MistakeEntity>> =
         db.mistakeDao().observeByTaxonomyNode(nodeId)
 
+    private val legacyDemoExamIds = listOf(
+        "exam-math2-2023",
+        "exam-math2-2024",
+        "exam-408-2024",
+    )
+
     suspend fun ensureSeedData() {
-        if (db.examDao().countExams() == 0) {
-            db.examDao().upsertExams(SeedExamLibrary.exams)
-            db.examDao().upsertQuestions(SeedExamLibrary.questions)
-        }
+        // Purge any legacy bundled demo papers so only genuine admin-uploaded exams appear
+        db.examDao().deleteQuestionsByExamIds(legacyDemoExamIds)
+        db.examDao().deleteExamsByIds(legacyDemoExamIds)
         migrateLegacyOnlineStatsIfNeeded()
     }
 
@@ -429,6 +433,10 @@ class MistakeRepository(
             )
         }
         if (questions.isEmpty()) return 0
+        val settings = prefs.settingsFlow.first()
+        if (!settings.isAdmin) {
+            throw IllegalStateException("仅管理员有权导入真题卷")
+        }
         db.examDao().upsertExams(
             listOf(
                 ExamPaperEntity(
@@ -443,12 +451,23 @@ class MistakeRepository(
         )
         db.examDao().upsertQuestions(questions)
 
-        // Best-effort sync to cloud exam library if backend is reachable
-        val settings = prefs.settingsFlow.first()
+        // Best-effort sync to cloud exam library with admin JWT
         runCatching {
-            api.importMarkdownExamToCloud(settings.cloudBaseUrl, title, subject, year, markdown)
+            api.importMarkdownExamToCloud(settings.cloudBaseUrl, settings.authToken, title, subject, year, markdown)
         }
         return questions.size
+    }
+
+    suspend fun deleteExamPaper(examId: String) {
+        val settings = prefs.settingsFlow.first()
+        if (!settings.isAdmin) {
+            throw IllegalStateException("仅管理员有权删除真题卷")
+        }
+        db.examDao().deleteQuestionsByExamId(examId)
+        db.examDao().deleteExamById(examId)
+        runCatching {
+            api.deleteExamFromCloud(settings.cloudBaseUrl, settings.authToken, examId)
+        }
     }
 
     suspend fun loginAndSync(account: String, password: String): String {
@@ -505,12 +524,17 @@ class MistakeRepository(
             db.studyDailyStatDao().upsertAll(mergedStats)
         }
 
-        // 3. Refresh latest exam papers from cloud
+        // 3. Refresh latest exam papers from cloud (excluding legacy demo papers)
         runCatching {
             val (papers, questions) = api.fetchExams(settings.cloudBaseUrl)
-            if (papers.isNotEmpty()) {
-                db.examDao().upsertExams(papers)
-                db.examDao().upsertQuestions(questions)
+            val realPapers = papers.filter { it.id !in legacyDemoExamIds }
+            val realPaperIds = realPapers.map { it.id }.toSet()
+            val realQuestions = questions.filter { it.examId in realPaperIds }
+            db.examDao().deleteQuestionsByExamIds(legacyDemoExamIds)
+            db.examDao().deleteExamsByIds(legacyDemoExamIds)
+            if (realPapers.isNotEmpty()) {
+                db.examDao().upsertExams(realPapers)
+                db.examDao().upsertQuestions(realQuestions)
             }
         }
 

@@ -414,7 +414,7 @@ fun DioramaFeedbackScreen(
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "${stats.targetSchool} · ${stats.examTargetDate}",
+                        text = "${stats.targetSchool.ifBlank { "你的目标院校" }} · ${stats.examTargetDate}",
                         color = InkWarm.copy(alpha = 0.88f),
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -820,8 +820,8 @@ private fun SignGoalAndAchievementsSheet(
         OutlinedTextField(
             value = targetSchool,
             onValueChange = { targetSchool = it },
-            label = { Text("目标院校（学校名称）") },
-            placeholder = { Text("例如：清华大学、浙江大学、北京大学、复旦大学", color = InkSubtle) },
+            label = { Text("目标院校") },
+            placeholder = { Text("输入你的目标院校", color = InkSubtle) },
             singleLine = true,
             colors = tfColors,
             modifier = Modifier.fillMaxWidth(),
@@ -856,7 +856,7 @@ private fun SignGoalAndAchievementsSheet(
         // Transparent live countdown preview based on current device date
         Text(
             text = when {
-                previewDays == null -> "日期格式应为 YYYY-MM-DD（如 2027-06-07）"
+                previewDays == null -> "日期格式应为 YYYY-MM-DD"
                 previewDays > 0 -> "当前系统日期 $today → 距离 $targetDate 还有 $previewDays 天（D-$previewDays）"
                 previewDays == 0 -> "当前系统日期 $today → 就是今天！祝旗开得胜"
                 else -> "当前系统日期 $today → $targetDate 已过去 ${-previewDays} 天，请点击「选日期」调整"
@@ -866,42 +866,9 @@ private fun SignGoalAndAchievementsSheet(
             fontFamily = FontFamily.Monospace,
         )
 
-        // Quick annual presets for 考研 / 高考
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val presets = listOf(
-                Triple("27高考", "高考", "2027-06-07"),
-                Triple("27考研", "考研", "2027-12-25"),
-                Triple("28高考", "高考", "2028-06-07"),
-                Triple("28考研", "考研", "2028-12-23"),
-            )
-            presets.forEach { (label, cat, iso) ->
-                Surface(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            category = cat
-                            targetDate = iso
-                        },
-                    shape = CircleShape,
-                    color = SheetCard,
-                    border = BorderStroke(1.dp, GlassBorder),
-                ) {
-                    Text(
-                        text = "$label · $iso",
-                        color = InkSubtle,
-                        fontSize = 11.5.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-
         Button(
             onClick = {
-                onSaveGoal(category, targetSchool, targetDate)
+                onSaveGoal(category, targetSchool.trim(), targetDate)
                 onClose()
             },
             modifier = Modifier.fillMaxWidth(),
@@ -917,50 +884,114 @@ private fun SignGoalAndAchievementsSheet(
         HorizontalDivider(color = GlassBorder)
 
         Text(
-            text = "加油站成就墙（已解锁 ${stats.achievements.count { it.unlocked }}/${stats.achievements.size}）",
+            text = "备考成就墙（已解锁 ${stats.achievements.count { it.unlocked }}/${stats.achievements.size}）",
             style = MaterialTheme.typography.titleSmall,
             color = InkWarm,
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            stats.achievements.forEach { ach ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (ach.unlocked) Color(0xFF1B2433) else SheetCard.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, if (ach.unlocked) MintGlow.copy(alpha = 0.45f) else GlassBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+        val tierSections = listOf(
+            Triple("短线", "短线 · 破冰启程", MintGlow),
+            Triple("中线", "中线 · 稳步深耕", AmberGlow),
+            Triple("长线", "长线 · 终局远征", CoralGlow),
+            Triple("彩蛋", "隐藏探索", Color(0xFFA7B8FF)),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            tierSections.forEach { (tierKey, tierHeading, tierColor) ->
+                val tierItems = stats.achievements.filter { it.tier == tierKey }
+                if (tierItems.isNotEmpty()) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = if (ach.unlocked) Icons.Outlined.CheckCircle else Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (ach.unlocked) MintGlow else InkSubtle.copy(alpha = 0.5f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = ach.title,
-                                color = if (ach.unlocked) InkWarm else InkSubtle,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(tierColor),
                             )
+                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = ach.description,
-                                color = InkSubtle.copy(alpha = 0.8f),
-                                fontSize = 11.5.sp,
+                                text = tierHeading,
+                                color = tierColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                         Text(
-                            text = ach.progressLabel,
-                            color = if (ach.unlocked) MintGlow else AmberGlow,
-                            fontSize = 11.5.sp,
+                            text = "${tierItems.count { it.unlocked }}/${tierItems.size}",
+                            color = InkSubtle,
+                            fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
                         )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tierItems.forEach { ach ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (ach.unlocked) Color(0xFF1B2433) else SheetCard.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (ach.unlocked) tierColor.copy(alpha = 0.5f) else GlassBorder,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = if (ach.unlocked) Icons.Outlined.CheckCircle else Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (ach.unlocked) tierColor else InkSubtle.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ach.title,
+                                                color = if (ach.unlocked) InkWarm else InkSubtle,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.5.sp,
+                                            )
+                                            Text(
+                                                text = ach.description,
+                                                color = InkSubtle.copy(alpha = 0.8f),
+                                                fontSize = 11.5.sp,
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = ach.progressLabel,
+                                            color = if (ach.unlocked) tierColor else AmberGlow,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    if (ach.tier != "彩蛋") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0x22FFFFFF)),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(ach.progressFraction.coerceIn(0f, 1f))
+                                                    .height(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (ach.unlocked) tierColor else tierColor.copy(alpha = 0.72f)),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
