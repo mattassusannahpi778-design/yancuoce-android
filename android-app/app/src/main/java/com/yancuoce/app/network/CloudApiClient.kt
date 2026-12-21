@@ -1,5 +1,6 @@
 package com.yancuoce.app.network
 
+import com.yancuoce.app.BuildConfig
 import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
@@ -37,6 +38,20 @@ data class AuthResponse(
     val username: String,
     val displayName: String,
     val targetExam: String,
+    val role: String,
+)
+
+data class AdminDualLlmConfig(
+    val ocrBaseUrl: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    val ocrApiKeyMasked: String = "",
+    val ocrHasKey: Boolean = false,
+    val ocrModel: String = "qwen-vl-max",
+    val ocrThinkingLevel: String = "low",
+    val analysisBaseUrl: String = "https://api.deepseek.com/v1",
+    val analysisApiKeyMasked: String = "",
+    val analysisHasKey: Boolean = false,
+    val analysisModel: String = "deepseek-chat",
+    val analysisThinkingLevel: String = "medium",
 )
 
 data class OcrExtractionResult(
@@ -44,6 +59,8 @@ data class OcrExtractionResult(
     val stemLatex: String,
     val options: List<String>,
     val diagramNote: String,
+    val hasDiagram: Boolean = false,
+    val diagramBbox: List<Int>? = null,
     val usedLiveCloudAi: Boolean,
 )
 
@@ -117,7 +134,79 @@ class CloudApiClient {
             username = user["username"]!!.jsonPrimitive.content,
             displayName = user["display_name"]?.jsonPrimitive?.contentOrNull ?: user["username"]!!.jsonPrimitive.content,
             targetExam = user["target_exam"]?.jsonPrimitive?.contentOrNull ?: "考研数学二 + 408",
+            role = user["role"]?.jsonPrimitive?.contentOrNull ?: "user",
         )
+    }
+
+    suspend fun fetchAdminLlmConfig(settings: UserSettings): AdminDualLlmConfig = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/admin/llm-config")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .get()
+            .build()
+        val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        AdminDualLlmConfig(
+            ocrBaseUrl = obj["ocr_base_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            ocrApiKeyMasked = obj["ocr_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            ocrHasKey = obj["ocr_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
+            ocrModel = obj["ocr_model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            ocrThinkingLevel = obj["ocr_thinking_level"]?.jsonPrimitive?.contentOrNull ?: "low",
+            analysisBaseUrl = obj["analysis_base_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            analysisApiKeyMasked = obj["analysis_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            analysisHasKey = obj["analysis_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
+            analysisModel = obj["analysis_model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            analysisThinkingLevel = obj["analysis_thinking_level"]?.jsonPrimitive?.contentOrNull ?: "medium",
+        )
+    }
+
+    suspend fun fetchAdminModels(
+        settings: UserSettings,
+        channel: String,
+        baseUrl: String,
+        apiKey: String,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("channel", channel)
+            put("base_url", baseUrl)
+            put("api_key", apiKey)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/admin/llm-models")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .post(body)
+            .build()
+        val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        obj["models"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+    }
+
+    suspend fun updateAdminLlmConfig(
+        settings: UserSettings,
+        ocrBaseUrl: String,
+        ocrApiKey: String,
+        ocrModel: String,
+        ocrThinkingLevel: String,
+        analysisBaseUrl: String,
+        analysisApiKey: String,
+        analysisModel: String,
+        analysisThinkingLevel: String,
+    ): AdminDualLlmConfig = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("ocr_base_url", ocrBaseUrl)
+            put("ocr_api_key", ocrApiKey)
+            put("ocr_model", ocrModel)
+            put("ocr_thinking_level", ocrThinkingLevel)
+            put("analysis_base_url", analysisBaseUrl)
+            put("analysis_api_key", analysisApiKey)
+            put("analysis_model", analysisModel)
+            put("analysis_thinking_level", analysisThinkingLevel)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/admin/llm-config")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .put(body)
+            .build()
+        executeJson(req)
+        fetchAdminLlmConfig(settings)
     }
 
     suspend fun fetchExams(cloudBaseUrl: String): Pair<List<ExamPaperEntity>, List<ExamQuestionEntity>> =
@@ -217,17 +306,21 @@ class CloudApiClient {
                 put("subject_hint", subjectHint)
             }.toString().toRequestBody(jsonMedia)
             val req = Request.Builder()
-                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/ai/ocr")
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/ai/ocr-extract")
                 .header("Authorization", "Bearer ${settings.authToken}")
-                .attachLlmHeaders(settings)
                 .post(body)
                 .build()
             val parsed = json.parseToJsonElement(executeJson(req)).jsonObject
+            val bbox = runCatching {
+                parsed["diagram_bbox"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }
+            }.getOrNull()
             return@withContext OcrExtractionResult(
                 subject = parsed["subject"]?.jsonPrimitive?.contentOrNull ?: subjectHint,
                 stemLatex = parsed["stem_latex"]?.jsonPrimitive?.contentOrNull ?: "",
                 options = parsed["options"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
                 diagramNote = parsed["diagram_note"]?.jsonPrimitive?.contentOrNull ?: "",
+                hasDiagram = parsed["has_diagram"]?.jsonPrimitive?.booleanOrNull ?: false,
+                diagramBbox = bbox,
                 usedLiveCloudAi = parsed["used_live_llm"]?.jsonPrimitive?.booleanOrNull ?: false,
             )
         }
@@ -670,7 +763,16 @@ class CloudApiClient {
     }
 
     private fun executeJson(request: Request): String {
-        httpClient.newCall(request).execute().use { resp ->
+        val originalUrl = request.url.toString()
+        val reqToRun = if (originalUrl.startsWith("http://127.0.0.1:8000")) {
+            // Auto-upgrade legacy loopback URL to reachable host LAN URL so emulator/phone never drops when ADB exits
+            request.newBuilder()
+                .url(originalUrl.replaceFirst("http://127.0.0.1:8000", BuildConfig.DEFAULT_CLOUD_URL.trimEnd('/')))
+                .build()
+        } else {
+            request
+        }
+        httpClient.newCall(reqToRun).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw IllegalStateException("请求失败 (${resp.code}): ${text.take(180)}")

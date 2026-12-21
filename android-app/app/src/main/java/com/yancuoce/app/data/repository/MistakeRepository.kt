@@ -399,15 +399,15 @@ class MistakeRepository(
     suspend fun loginAndSync(account: String, password: String): String {
         val settings = prefs.settingsFlow.first()
         val auth = api.login(settings.cloudBaseUrl, account, password)
-        prefs.saveAuth(auth.accessToken, auth.username, auth.displayName, auth.targetExam)
-        return syncWithCloud()
+        prefs.saveAuth(auth.accessToken, auth.username, auth.displayName, auth.targetExam, auth.role)
+        return runCatching { syncWithCloud() }.getOrElse { "登录成功（${auth.displayName}）" }
     }
 
     suspend fun registerAndSync(username: String, email: String, password: String, targetExam: String): String {
         val settings = prefs.settingsFlow.first()
         val auth = api.register(settings.cloudBaseUrl, username, email, password, targetExam)
-        prefs.saveAuth(auth.accessToken, auth.username, auth.displayName, auth.targetExam)
-        return syncWithCloud()
+        prefs.saveAuth(auth.accessToken, auth.username, auth.displayName, auth.targetExam, auth.role)
+        return runCatching { syncWithCloud() }.getOrElse { "注册并登录成功（${auth.displayName}）" }
     }
 
     suspend fun syncWithCloud(): String {

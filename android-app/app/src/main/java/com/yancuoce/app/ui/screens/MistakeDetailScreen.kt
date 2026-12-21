@@ -150,14 +150,22 @@ fun MistakeDetailScreen(
                     Text("原题题干", style = MaterialTheme.typography.labelLarge, color = palette.prussianCobalt)
                     LatexMathView(content = mistake.stemLatex, fontSizePx = 16)
                     if (croppedPhoto != null) {
-                        Image(
-                            bitmap = croppedPhoto.asImageBitmap(),
-                            contentDescription = "原题裁切截图",
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp)),
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Image(
+                                bitmap = croppedPhoto.asImageBitmap(),
+                                contentDescription = "原题配图",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp)
+                                    .padding(8.dp),
+                            )
+                        }
                     }
                     if (mistake.userWrongNote.isNotBlank()) {
                         HorizontalDivider(color = palette.hairline)

@@ -1,9 +1,12 @@
 package com.yancuoce.app.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -62,7 +66,7 @@ import java.io.File
 fun CaptureMistakeScreen(
     isOcrBusy: Boolean,
     isCollecting: Boolean,
-    onRunOcr: (Bitmap, String, (String, String, String) -> Unit) -> Unit,
+    onRunOcr: (Bitmap, String, (String, String, String, Bitmap?) -> Unit) -> Unit,
     onCollectMistake: (String, String, String, String, Bitmap?, () -> Unit) -> Unit,
 ) {
     val palette = LocalEditorialColors.current
@@ -77,16 +81,40 @@ fun CaptureMistakeScreen(
 
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var croppedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var extractedDiagramBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun decodeSampledBitmap(uri: Uri, maxDim: Int = 2048): Bitmap? = runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        var sample = 1
+        while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+    }.getOrNull()
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            decodeSampledBitmap(uri)?.let { bmp -> pendingCropBitmap = bmp }
+        }
+    }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
+            decodeSampledBitmap(uri)?.let { bmp -> pendingCropBitmap = bmp }
+        }
+    }
+
+    fun launchSafeGallery() {
+        runCatching {
+            galleryLauncher.launch("image/*")
+        }.onFailure {
             runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-            }.getOrNull()?.let { bmp ->
-                pendingCropBitmap = bmp
+                openDocumentLauncher.launch(arrayOf("image/*"))
+            }.onFailure {
+                Toast.makeText(context, "未找到可用的相册或文件选择器", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -94,23 +122,32 @@ fun CaptureMistakeScreen(
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = pendingCameraUri
         if (ok && uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-            }.getOrNull()?.let { bmp ->
-                pendingCropBitmap = bmp
-            }
+            decodeSampledBitmap(uri)?.let { bmp -> pendingCropBitmap = bmp }
         }
     }
 
     val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
+        if (!granted) {
+            Toast.makeText(context, "未授予相机权限，已切换为相册选图", Toast.LENGTH_SHORT).show()
+            launchSafeGallery()
+            return@rememberLauncherForActivityResult
+        }
+        val captureIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        val hasCameraApp = captureIntent.resolveActivity(context.packageManager) != null
+        if (!hasCameraApp) {
+            Toast.makeText(context, "当前设备/模拟器未安装系统相机，已自动切换为相册选图", Toast.LENGTH_SHORT).show()
+            launchSafeGallery()
+            return@rememberLauncherForActivityResult
+        }
+        runCatching {
             val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
             val photoFile = File(dir, "cap_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
+        }.onFailure {
+            Toast.makeText(context, "唤起相机失败，已切换为相册选图", Toast.LENGTH_SHORT).show()
+            launchSafeGallery()
         }
     }
 
@@ -132,14 +169,11 @@ fun CaptureMistakeScreen(
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column {
-            Text("拍题与公式录题", style = MaterialTheme.typography.headlineMedium, color = palette.inkPrimary)
-            Text(
-                "拍照或相册截图裁切 → 多模态 AI 还原 LaTeX → 收藏触发精准三级考点归类",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.inkSecondary,
-            )
-        }
+        Text(
+            "拍照或相册裁切识图（通道一提取公式与配图），收藏后由通道二精准归类",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.inkSecondary,
+        )
 
         // Camera & Gallery Capture Deck
         Row(
@@ -164,7 +198,7 @@ fun CaptureMistakeScreen(
                 }
             }
             Surface(
-                onClick = { galleryLauncher.launch("image/*") },
+                onClick = { launchSafeGallery() },
                 modifier = Modifier.weight(1f).height(88.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = palette.paperElevated,
@@ -182,8 +216,9 @@ fun CaptureMistakeScreen(
             }
         }
 
-        // Cropped photo preview & OCR progress
-        if (croppedBitmap != null || isOcrBusy) {
+        // Extracted diagram / cropped photo preview & OCR progress
+        val previewBmp = extractedDiagramBitmap ?: croppedBitmap
+        if (previewBmp != null || isOcrBusy) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = palette.paperElevated,
@@ -191,14 +226,21 @@ fun CaptureMistakeScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    croppedBitmap?.let { bmp ->
+                    if (extractedDiagramBitmap != null) {
+                        Text(
+                            text = "已自动提取原题配图",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.jadeMastery,
+                        )
+                    }
+                    previewBmp?.let { bmp ->
                         Image(
                             bitmap = bmp.asImageBitmap(),
-                            contentDescription = "已裁切错题图片",
-                            contentScale = ContentScale.FillWidth,
+                            contentDescription = "题目配图预览",
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp)
+                                .height(180.dp)
                                 .clip(RoundedCornerShape(8.dp)),
                         )
                     }
@@ -206,7 +248,7 @@ fun CaptureMistakeScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("多模态视觉模型正在高精度识别数学公式…", style = MaterialTheme.typography.bodySmall, color = palette.prussianCobalt)
+                            Text("通道一多模态模型正在还原公式与提取配图…", style = MaterialTheme.typography.bodySmall, color = palette.prussianCobalt)
                         }
                     } else if (diagramHint.isNotBlank()) {
                         Text(diagramHint, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
@@ -222,6 +264,18 @@ fun CaptureMistakeScreen(
                     selected = subject == s,
                     onClick = { subject = s },
                     label = { Text(s, style = MaterialTheme.typography.labelMedium) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = palette.inkPrimary,
+                        selectedLabelColor = palette.paperElevated,
+                        containerColor = palette.paperElevated,
+                        labelColor = palette.inkSecondary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = subject == s,
+                        borderColor = palette.hairline,
+                        selectedBorderColor = palette.inkPrimary,
+                    ),
                 )
             }
         }
@@ -319,12 +373,13 @@ fun CaptureMistakeScreen(
         SealStampCollectButton(
             isLoading = isCollecting,
             onClick = {
-                onCollectMistake(subject, stemLatex, wrongNote, answerLatex, croppedBitmap) {
+                onCollectMistake(subject, stemLatex, wrongNote, answerLatex, extractedDiagramBitmap ?: croppedBitmap) {
                     stemLatex = ""
                     wrongNote = ""
                     answerLatex = ""
                     diagramHint = ""
                     croppedBitmap = null
+                    extractedDiagramBitmap = null
                 }
             },
             modifier = Modifier.fillMaxWidth(),
@@ -340,10 +395,12 @@ fun CaptureMistakeScreen(
             onCropped = { cropped ->
                 pendingCropBitmap = null
                 croppedBitmap = cropped
-                onRunOcr(cropped, subject) { detectedSubj, extractedStem, note ->
+                extractedDiagramBitmap = null
+                onRunOcr(cropped, subject) { detectedSubj, extractedStem, note, diagramBmp ->
                     if (detectedSubj.isNotBlank()) subject = detectedSubj
                     if (extractedStem.isNotBlank()) stemLatex = extractedStem
                     diagramHint = note
+                    extractedDiagramBitmap = diagramBmp
                 }
             },
         )

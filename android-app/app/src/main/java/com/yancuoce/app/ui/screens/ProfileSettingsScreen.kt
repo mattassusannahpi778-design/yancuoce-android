@@ -2,7 +2,9 @@ package com.yancuoce.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,26 +12,32 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.EnhancedEncryption
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +57,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.yancuoce.app.BuildConfig
-import com.yancuoce.app.data.prefs.LlmProviderPreset
 import com.yancuoce.app.data.prefs.UserSettings
+import com.yancuoce.app.network.AdminDualLlmConfig
 import com.yancuoce.app.system.OtaCheckResult
 import com.yancuoce.app.system.OtaDownloadState
 import com.yancuoce.app.system.OtaReleaseManifest
@@ -58,18 +67,29 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val SAVED_KEY_SENTINEL = "________________"
+
 @Composable
 fun ProfileSettingsScreen(
     settings: UserSettings,
+    adminLlmConfig: AdminDualLlmConfig,
+    ocrModels: List<String>,
+    analysisModels: List<String>,
+    isFetchingOcrModels: Boolean,
+    isFetchingAnalysisModels: Boolean,
+    isAdminSaving: Boolean,
     mistakeCount: Int,
     nodeCount: Int,
     isSyncing: Boolean,
+    onRefreshAdminConfig: () -> Unit,
+    onFetchModels: (String, String, String) -> Unit,
+    onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String) -> Unit,
     onLogout: () -> Unit,
     onSyncNow: () -> Unit,
-    onSaveLlm: (LlmProviderPreset, String, String, String, String) -> Unit,
+    onSaveAdminDualLlm: (String, String, String, String, String, String, String, String) -> Unit,
     onSaveUrls: (String, String) -> Unit,
     onExportPdf: () -> Unit,
     onExportEncryptedBackup: (String) -> Unit,
@@ -78,17 +98,30 @@ fun ProfileSettingsScreen(
 ) {
     val palette = LocalEditorialColors.current
 
+    // Always pull fresh cloud Dual-LLM config + auto-fetch model lists when entering Settings
+    LaunchedEffect(Unit) {
+        onRefreshAdminConfig()
+    }
+
     var cloudUrl by remember(settings.cloudBaseUrl) { mutableStateOf(settings.cloudBaseUrl) }
     var otaUrl by remember(settings.otaManifestUrl) { mutableStateOf(settings.otaManifestUrl) }
 
-    var selectedPreset by remember(settings.llmPreset) { mutableStateOf(settings.llmPreset) }
-    var llmApiKey by remember(settings.llmApiKey) { mutableStateOf(settings.llmApiKey) }
-    var llmBaseUrl by remember(settings.llmBaseUrl) { mutableStateOf(settings.llmBaseUrl) }
-    var llmModel by remember(settings.llmModel) { mutableStateOf(settings.llmModel) }
-    var llmVisionModel by remember(settings.llmVisionModel) { mutableStateOf(settings.llmVisionModel) }
+    var ocrBaseUrl by remember(adminLlmConfig.ocrBaseUrl) { mutableStateOf(adminLlmConfig.ocrBaseUrl) }
+    var ocrApiKey by remember(adminLlmConfig.ocrHasKey) {
+        mutableStateOf(if (adminLlmConfig.ocrHasKey) SAVED_KEY_SENTINEL else "")
+    }
+    var ocrModel by remember(adminLlmConfig.ocrModel) { mutableStateOf(adminLlmConfig.ocrModel) }
+    var ocrThinking by remember(adminLlmConfig.ocrThinkingLevel) { mutableStateOf(adminLlmConfig.ocrThinkingLevel) }
+
+    var analysisBaseUrl by remember(adminLlmConfig.analysisBaseUrl) { mutableStateOf(adminLlmConfig.analysisBaseUrl) }
+    var analysisApiKey by remember(adminLlmConfig.analysisHasKey) {
+        mutableStateOf(if (adminLlmConfig.analysisHasKey) SAVED_KEY_SENTINEL else "")
+    }
+    var analysisModel by remember(adminLlmConfig.analysisModel) { mutableStateOf(adminLlmConfig.analysisModel) }
+    var analysisThinking by remember(adminLlmConfig.analysisThinkingLevel) { mutableStateOf(adminLlmConfig.analysisThinkingLevel) }
 
     var showAuthDialog by remember { mutableStateOf(false) }
-    var showBackupDialog by remember { mutableStateOf<String?>(null) } // "export" | "restore"
+    var showBackupDialog by remember { mutableStateOf<String?>(null) }
 
     val lastSyncLabel = remember(settings.lastSyncEpochMs) {
         if (settings.lastSyncEpochMs <= 0L) "尚未同步"
@@ -99,7 +132,7 @@ fun ProfileSettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.paperCanvas),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
@@ -108,21 +141,114 @@ fun ProfileSettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
-                    Text("云端账号与系统工坊", style = MaterialTheme.typography.headlineMedium, color = palette.inkPrimary)
-                    Text("版本 v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.labelSmall, color = palette.inkSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "返回工作台",
+                            tint = palette.inkPrimary,
+                        )
+                    }
+                    Column {
+                        Text("系统与模型控制台", style = MaterialTheme.typography.headlineSmall, color = palette.inkPrimary)
+                        Text(
+                            "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkMuted,
+                        )
+                    }
                 }
                 OutlinedButton(onClick = onToggleTheme, shape = RoundedCornerShape(8.dp)) {
                     Icon(Icons.Outlined.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (palette.isDark) "切换浅色纸感" else "切换深曜石暗黑", style = MaterialTheme.typography.labelSmall)
+                    Text(if (palette.isDark) "浅色" else "深色", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
 
-        // 1. Cloud Account & Multi-Device Sync Card
+        // 1. Admin-Only Dual Cloud LLM Hot-Swap Console (Top Priority for Admin!)
         item {
-            SettingsCard(title = "云端账号与多设备同步") {
+            if (settings.isAdmin) {
+                SettingsCard(title = "云端双模型配置（管理员）") {
+                    LlmChannelEditor(
+                        channelLabel = "通道一 · 拍照识题与图文提取",
+                        accent = palette.prussianCobalt,
+                        baseUrl = ocrBaseUrl,
+                        onBaseUrlChange = { ocrBaseUrl = it },
+                        apiKey = ocrApiKey,
+                        onApiKeyChange = { ocrApiKey = it },
+                        selectedModel = ocrModel,
+                        onModelChange = { ocrModel = it },
+                        thinkingLevel = ocrThinking,
+                        onThinkingChange = { ocrThinking = it },
+                        availableModels = ocrModels,
+                        isFetchingModels = isFetchingOcrModels,
+                        onFetchModels = {
+                            val keyArg = if (ocrApiKey == SAVED_KEY_SENTINEL) "__SAVED__" else ocrApiKey
+                            onFetchModels("ocr", ocrBaseUrl, keyArg)
+                        },
+                    )
+
+                    HorizontalDivider(color = palette.hairline)
+
+                    LlmChannelEditor(
+                        channelLabel = "通道二 · 错题归类分析与建议",
+                        accent = palette.jadeMastery,
+                        baseUrl = analysisBaseUrl,
+                        onBaseUrlChange = { analysisBaseUrl = it },
+                        apiKey = analysisApiKey,
+                        onApiKeyChange = { analysisApiKey = it },
+                        selectedModel = analysisModel,
+                        onModelChange = { analysisModel = it },
+                        thinkingLevel = analysisThinking,
+                        onThinkingChange = { analysisThinking = it },
+                        availableModels = analysisModels,
+                        isFetchingModels = isFetchingAnalysisModels,
+                        onFetchModels = {
+                            val keyArg = if (analysisApiKey == SAVED_KEY_SENTINEL) "__SAVED__" else analysisApiKey
+                            onFetchModels("analysis", analysisBaseUrl, keyArg)
+                        },
+                    )
+
+                    Button(
+                        onClick = {
+                            onSaveAdminDualLlm(
+                                ocrBaseUrl,
+                                if (ocrApiKey == SAVED_KEY_SENTINEL) "" else ocrApiKey,
+                                ocrModel,
+                                ocrThinking,
+                                analysisBaseUrl,
+                                if (analysisApiKey == SAVED_KEY_SENTINEL) "" else analysisApiKey,
+                                analysisModel,
+                                analysisThinking,
+                            )
+                        },
+                        enabled = !isAdminSaving,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.inkPrimary),
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                    ) {
+                        Text(
+                            text = if (isAdminSaving) "正在保存并热更新…" else "保存双通道模型配置",
+                            color = palette.paperElevated,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            } else {
+                SettingsCard(title = "云端双模型引擎") {
+                    Text(
+                        "视觉识题提取与错题分析归类模型均由管理员在云端统一调度维护。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary,
+                    )
+                }
+            }
+        }
+
+        // 2. Cloud Account & Sync
+        item {
+            SettingsCard(title = "云端账号与同步") {
                 if (settings.isLoggedIn) {
                     Text(
                         text = "${settings.displayName} (@${settings.username}) · ${settings.targetExam}",
@@ -130,7 +256,7 @@ fun ProfileSettingsScreen(
                         color = palette.inkPrimary,
                     )
                     Text(
-                        text = "本地精研 $mistakeCount 题 / $nodeCount 个三级考点 · 上次同步：$lastSyncLabel",
+                        text = "错题 $mistakeCount 道 · 考点 $nodeCount 个 · 上次同步：$lastSyncLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                     )
@@ -148,118 +274,46 @@ fun ProfileSettingsScreen(
                                 Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(17.dp))
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("立即双向同步 & 拉取新真题")
+                            Text("立即双向同步")
                         }
                         OutlinedButton(onClick = onLogout, shape = RoundedCornerShape(8.dp)) {
-                            Text("退出")
+                            Text("退出登录")
                         }
                     }
                 } else {
-                    Text(
-                        text = "当前以本地优先模式运行（数据全部安全存储在手机本地）。登录云端账号即可开启多设备同步、云端真题库自动推送与托管大模型调度。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkSecondary,
-                    )
                     Button(
                         onClick = { showAuthDialog = true },
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.prussianCobalt),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("登录 / 注册研错策云端账号")
+                        Text("登录 / 注册")
                     }
                 }
             }
         }
 
-        // 2. Multimodal LLM Engine Selector
+        // 3. PDF & Encrypted Local Backup
         item {
-            SettingsCard(title = "云端多模态大模型接口配置") {
-                Text(
-                    "支持云端中转统一调度，或直连 DeepSeek / 通义千问 Qwen-VL / 智谱 GLM-4V / Gemini / 自定义 OpenAI 兼容接口。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(LlmProviderPreset.entries) { preset ->
-                        FilterChip(
-                            selected = selectedPreset == preset,
-                            onClick = {
-                                selectedPreset = preset
-                                if (preset.defaultBaseUrl.isNotBlank()) llmBaseUrl = preset.defaultBaseUrl
-                                llmModel = preset.defaultModel
-                                llmVisionModel = preset.defaultVisionModel
-                            },
-                            label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) },
-                        )
-                    }
-                }
-                if (selectedPreset != LlmProviderPreset.CLOUD_MANAGED) {
-                    OutlinedTextField(
-                        value = llmBaseUrl,
-                        onValueChange = { llmBaseUrl = it },
-                        label = { Text("Base URL (OpenAI 兼容)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = llmApiKey,
-                        onValueChange = { llmApiKey = it },
-                        label = { Text("API Key（仅加密存于本机）") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = llmModel,
-                            onValueChange = { llmModel = it },
-                            label = { Text("推理归类模型") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = llmVisionModel,
-                            onValueChange = { llmVisionModel = it },
-                            label = { Text("多模态识图模型") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Button(
-                    onClick = { onSaveLlm(selectedPreset, llmApiKey, llmBaseUrl, llmModel, llmVisionModel) },
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("保存大模型配置")
-                }
-            }
-        }
-
-        // 3. Print-Ready PDF & AES-256 Encrypted Local Backup
-        item {
-            SettingsCard(title = "隐私安全备份与 PDF 错题卷打印") {
+            SettingsCard(title = "PDF 错题卷与加密备份") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Button(
+                    OutlinedButton(
                         onClick = onExportPdf,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.sealVermilion),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("导出 PDF 错题卷", style = MaterialTheme.typography.labelMedium)
+                        Text("导出 PDF 卷", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = { showBackupDialog = "export" },
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Outlined.EnhancedEncryption, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Outlined.EnhancedEncryption, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("AES-256 备份", style = MaterialTheme.typography.labelMedium)
                     }
@@ -269,30 +323,25 @@ fun ProfileSettingsScreen(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("从本地加密文件 (.yccbak) 解密还原")
+                    Text("从加密备份 (.yccbak) 还原")
                 }
             }
         }
 
-        // 4. In-App OTA Auto-Update Channel (GitHub Releases + Domestic Mirror Fallback)
+        // 4. OTA Auto-Update Channel
         item {
-            SettingsCard(title = "APK 应用内自动更新通道（OTA）") {
-                Text(
-                    "当你确认发布新版本后，手机端将通过 GitHub Releases（并内置国内加速镜像自动回退）拉取 version.json、校验 SHA-256 完整性并无缝原地覆盖安装，无需反复手工下载 APK。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary,
-                )
+            SettingsCard(title = "应用内自动更新（OTA）") {
                 OutlinedTextField(
                     value = otaUrl,
                     onValueChange = { otaUrl = it },
-                    label = { Text("OTA 清单地址 (GitHub Releases version.json)") },
+                    label = { Text("OTA 清单地址 (version.json)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = cloudUrl,
                     onValueChange = { cloudUrl = it },
-                    label = { Text("云端同步后端地址 (FastAPI)") },
+                    label = { Text("云端后端地址") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -305,7 +354,7 @@ fun ProfileSettingsScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("保存通道地址")
+                        Text("保存地址")
                     }
                     Button(
                         onClick = {
@@ -318,7 +367,7 @@ fun ProfileSettingsScreen(
                     ) {
                         Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("检查最新版本")
+                        Text("检查更新")
                     }
                 }
             }
@@ -330,14 +379,8 @@ fun ProfileSettingsScreen(
     if (showAuthDialog) {
         CloudAuthDialog(
             onDismiss = { showAuthDialog = false },
-            onLogin = { acc, pwd ->
-                onLogin(acc, pwd)
-                showAuthDialog = false
-            },
-            onRegister = { user, email, pwd, exam ->
-                onRegister(user, email, pwd, exam)
-                showAuthDialog = false
-            },
+            onLogin = { acc, pwd -> onLogin(acc, pwd); showAuthDialog = false },
+            onRegister = { u, e, p, ex -> onRegister(u, e, p, ex); showAuthDialog = false },
         )
     }
 
@@ -345,18 +388,15 @@ fun ProfileSettingsScreen(
         var passphrase by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showBackupDialog = null },
-            title = { Text(if (mode == "export") "设置 AES-256 加密备份口令" else "输入备份口令以解密还原") },
+            title = { Text(if (mode == "export") "设置加密备份口令" else "输入备份口令还原") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("采用 PBKDF2-HMAC-SHA256 (120,000次迭代) + AES-256-GCM 认证加密。", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = passphrase,
-                        onValueChange = { passphrase = it },
-                        label = { Text("备份密码（至少 6 位）") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                    )
-                }
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("备份密码（至少 6 位）") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                )
             },
             confirmButton = {
                 Button(
@@ -378,19 +418,198 @@ fun ProfileSettingsScreen(
 }
 
 @Composable
+private fun LlmChannelEditor(
+    channelLabel: String,
+    accent: Color,
+    baseUrl: String,
+    onBaseUrlChange: (String) -> Unit,
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    selectedModel: String,
+    onModelChange: (String) -> Unit,
+    thinkingLevel: String,
+    onThinkingChange: (String) -> Unit,
+    availableModels: List<String>,
+    isFetchingModels: Boolean,
+    onFetchModels: () -> Unit,
+) {
+    val palette = LocalEditorialColors.current
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    val thinkingOptions = listOf(
+        "default" to "默认",
+        "minimal" to "极低",
+        "low" to "低",
+        "medium" to "中",
+        "high" to "高",
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(channelLabel, style = MaterialTheme.typography.titleSmall, color = accent)
+
+        // Base URL — normal clear display
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = onBaseUrlChange,
+            label = { Text("API Base URL") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // API Key — pure black dots only (PasswordVisualTransformation), with quick clear to replace
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { newVal ->
+                if (apiKey == SAVED_KEY_SENTINEL && newVal.startsWith(SAVED_KEY_SENTINEL)) {
+                    onApiKeyChange(newVal.removePrefix(SAVED_KEY_SENTINEL))
+                } else {
+                    onApiKeyChange(newVal)
+                }
+            },
+            label = { Text("API Key") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            trailingIcon = {
+                if (apiKey.isNotEmpty()) {
+                    IconButton(onClick = { onApiKeyChange("") }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "清空重填", modifier = Modifier.size(16.dp))
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Model picker row: active model (normal display) + dropdown + auto-fetch button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = selectedModel,
+                    onValueChange = onModelChange,
+                    label = {
+                        Text(
+                            if (availableModels.isNotEmpty()) "当前模型（已拉取 ${availableModels.size} 个）"
+                            else "当前模型"
+                        )
+                    },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                if (availableModels.isEmpty()) onFetchModels()
+                                else dropdownExpanded = true
+                            },
+                        ) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "选择模型")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                DropdownMenu(
+                    expanded = dropdownExpanded && availableModels.isNotEmpty(),
+                    onDismissRequest = { dropdownExpanded = false },
+                    modifier = Modifier
+                        .background(palette.paperElevated)
+                        .heightIn(max = 300.dp),
+                ) {
+                    availableModels.forEach { m ->
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(m, style = MaterialTheme.typography.bodyMedium, color = palette.inkPrimary)
+                                    if (m == selectedModel) {
+                                        Spacer(Modifier.width(10.dp))
+                                        Icon(
+                                            Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                onModelChange(m)
+                                dropdownExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onFetchModels,
+                enabled = !isFetchingModels,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, palette.hairline),
+                modifier = Modifier.height(54.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                if (isFetchingModels) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "拉取模型列表", modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("拉取模型", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        // Per-channel Thinking Strength Selector (默认 / 极低 / 低 / 中 / 高)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "思考强度",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.inkSecondary,
+            )
+            Spacer(Modifier.width(4.dp))
+            thinkingOptions.forEach { (value, label) ->
+                val selected = thinkingLevel.equals(value, ignoreCase = true)
+                Surface(
+                    onClick = { onThinkingChange(value) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) palette.inkPrimary else palette.paperRecessed,
+                    border = BorderStroke(1.dp, if (selected) palette.inkPrimary else palette.hairline),
+                    modifier = Modifier.weight(1f).height(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) palette.paperElevated else palette.inkSecondary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
     val palette = LocalEditorialColors.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = palette.paperElevated,
         border = BorderStroke(1.dp, palette.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
             HorizontalDivider(color = palette.hairline)
             content()
         }
@@ -453,9 +672,6 @@ private fun CloudAuthDialog(
     )
 }
 
-/**
- * Editorial OTA Update Dialog with mirror-aware download progress & SHA-256 verification status.
- */
 @Composable
 fun OtaUpdateDialog(
     checkResult: OtaCheckResult.UpdateAvailable,
@@ -483,30 +699,16 @@ fun OtaUpdateDialog(
                 manifest.changelog.forEach { line ->
                     Text("• $line", style = MaterialTheme.typography.bodySmall, color = palette.inkPrimary)
                 }
-                if (manifest.sha256.isNotBlank()) {
-                    Text(
-                        "SHA-256 校验摘要：${manifest.sha256.take(16)}…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.jadeMastery,
-                    )
-                }
                 when (downloadState) {
                     is OtaDownloadState.Downloading -> {
-                        LinearProgressIndicator(
-                            progress = { downloadState.progress },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            "正在从 ${downloadState.mirrorHost} 拉取更新包 (${(downloadState.progress * 100).toInt()}%)…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.prussianCobalt,
-                        )
+                        LinearProgressIndicator(progress = { downloadState.progress }, modifier = Modifier.fillMaxWidth())
+                        Text("正在拉取更新包 (${(downloadState.progress * 100).toInt()}%)…", style = MaterialTheme.typography.labelSmall)
                     }
                     is OtaDownloadState.VerifyingChecksum -> {
-                        Text("正在校验 APK SHA-256 签名完整性…", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
+                        Text("正在校验 SHA-256 完整性…", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
                     }
                     is OtaDownloadState.ReadyToInstall -> {
-                        Text("校验通过！已唤起系统安装器。", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
+                        Text("校验通过，已唤起安装器。", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
                     }
                     is OtaDownloadState.Error -> {
                         Text(downloadState.message, style = MaterialTheme.typography.bodySmall, color = palette.sealVermilion)
@@ -519,14 +721,13 @@ fun OtaUpdateDialog(
             Button(
                 onClick = { onStartDownload(manifest) },
                 enabled = downloadState !is OtaDownloadState.Downloading && downloadState !is OtaDownloadState.VerifyingChecksum,
-                colors = ButtonDefaults.buttonColors(containerColor = palette.prussianCobalt),
             ) {
-                Text(if (downloadState is OtaDownloadState.ReadyToInstall) "再次唤起安装" else "立即拉取更新")
+                Text(if (downloadState is OtaDownloadState.ReadyToInstall) "再次安装" else "立即更新")
             }
         },
         dismissButton = {
             if (!manifest.mandatory) {
-                TextButton(onClick = onDismiss) { Text("稍后更新") }
+                TextButton(onClick = onDismiss) { Text("稍后") }
             }
         },
     )

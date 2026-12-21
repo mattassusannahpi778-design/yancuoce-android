@@ -65,6 +65,7 @@ data class UserSettings(
     val username: String = "",
     val displayName: String = "考研行者",
     val targetExam: String = "考研数学二 + 408",
+    val userRole: String = "user", // admin | user
     val llmPreset: LlmProviderPreset = LlmProviderPreset.CLOUD_MANAGED,
     val llmApiKey: String = "",
     val llmBaseUrl: String = LlmProviderPreset.DEEPSEEK.defaultBaseUrl,
@@ -74,6 +75,7 @@ data class UserSettings(
     val lastSyncEpochMs: Long = 0L,
 ) {
     val isLoggedIn: Boolean get() = authToken.isNotBlank()
+    val isAdmin: Boolean get() = userRole == "admin"
 }
 
 class PreferencesStore(private val context: Context) {
@@ -84,6 +86,7 @@ class PreferencesStore(private val context: Context) {
         val USERNAME = stringPreferencesKey("username")
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val TARGET_EXAM = stringPreferencesKey("target_exam")
+        val USER_ROLE = stringPreferencesKey("user_role")
         val LLM_PRESET = stringPreferencesKey("llm_preset")
         val LLM_API_KEY = stringPreferencesKey("llm_api_key")
         val LLM_BASE_URL = stringPreferencesKey("llm_base_url")
@@ -103,6 +106,7 @@ class PreferencesStore(private val context: Context) {
             username = p[Keys.USERNAME] ?: "",
             displayName = p[Keys.DISPLAY_NAME] ?: "考研行者",
             targetExam = p[Keys.TARGET_EXAM] ?: "考研数学二 + 408",
+            userRole = p[Keys.USER_ROLE] ?: "user",
             llmPreset = runCatching {
                 LlmProviderPreset.valueOf(p[Keys.LLM_PRESET] ?: LlmProviderPreset.CLOUD_MANAGED.name)
             }.getOrDefault(LlmProviderPreset.CLOUD_MANAGED),
@@ -119,12 +123,13 @@ class PreferencesStore(private val context: Context) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun saveAuth(token: String, username: String, displayName: String, targetExam: String) {
+    suspend fun saveAuth(token: String, username: String, displayName: String, targetExam: String, role: String = "user") {
         context.dataStore.edit {
             it[Keys.AUTH_TOKEN] = token
             it[Keys.USERNAME] = username
             it[Keys.DISPLAY_NAME] = displayName
             it[Keys.TARGET_EXAM] = targetExam
+            it[Keys.USER_ROLE] = role
         }
     }
 
@@ -132,6 +137,7 @@ class PreferencesStore(private val context: Context) {
         context.dataStore.edit {
             it[Keys.AUTH_TOKEN] = ""
             it[Keys.USERNAME] = ""
+            it[Keys.USER_ROLE] = "user"
         }
     }
 

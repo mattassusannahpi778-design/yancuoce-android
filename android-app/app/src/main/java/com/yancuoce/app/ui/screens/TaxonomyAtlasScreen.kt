@@ -3,6 +3,10 @@ package com.yancuoce.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import java.io.File
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,14 +86,11 @@ fun TaxonomyAtlasScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Column {
-                Text("三级精准考点图谱", style = MaterialTheme.typography.headlineMedium, color = palette.inkPrimary)
-                Text(
-                    "章节 › 核心考点 › 具体题型与易错陷阱 · 支持微调命名与手动合并同类考点",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary,
-                )
-            }
+            Text(
+                "章节 › 核心考点 › 具体题型与易错陷阱（支持微调与合并）",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.inkSecondary,
+            )
         }
 
         if (nodes.isEmpty()) {
@@ -245,7 +246,29 @@ fun TaxonomyAtlasScreen(
                                                     color = palette.prussianCobalt,
                                                 )
                                                 Spacer(Modifier.height(4.dp))
-                                                LatexMathView(content = m.stemLatex, fontSizePx = 13, maxHeightPx = 76)
+                                                LatexMathView(content = m.stemLatex, fontSizePx = 13, maxHeightPx = 110)
+                                                if (!m.imagePath.isNullOrBlank()) {
+                                                    val imgFile = remember(m.imagePath) { File(m.imagePath) }
+                                                    if (imgFile.exists()) {
+                                                        Spacer(Modifier.height(8.dp))
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = Color.White,
+                                                            border = BorderStroke(1.dp, palette.hairline),
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                        ) {
+                                                            AsyncImage(
+                                                                model = imgFile,
+                                                                contentDescription = "原题配图",
+                                                                contentScale = ContentScale.Fit,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(160.dp)
+                                                                    .padding(6.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -446,6 +469,27 @@ private fun ParallelCompareColumn(
                 )
             }
             LatexMathView(content = mistake.stemLatex, fontSizePx = 13)
+            if (!mistake.imagePath.isNullOrBlank()) {
+                val imgFile = remember(mistake.imagePath) { File(mistake.imagePath) }
+                if (imgFile.exists()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        AsyncImage(
+                            model = imgFile,
+                            contentDescription = "原题配图",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(140.dp)
+                                .padding(4.dp),
+                        )
+                    }
+                }
+            }
             HorizontalDivider(color = palette.hairline)
             Text("当时错因", style = MaterialTheme.typography.labelSmall, color = palette.inkMuted)
             Text(

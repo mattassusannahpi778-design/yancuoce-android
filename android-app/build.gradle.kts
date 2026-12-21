@@ -10,7 +10,7 @@ plugins {
 // Redirecting build outputs to an ASCII path on D: ensures 100% reliable unit tests & builds.
 val hasNonAsciiPath = rootDir.absolutePath.any { it.code > 127 }
 if (hasNonAsciiPath) {
-    val asciiBuildRoot = file("D:/yancuoce_build")
+    val asciiBuildRoot = file("E:/yancuoce_build")
     layout.buildDirectory.set(asciiBuildRoot.resolve("root"))
     subprojects {
         layout.buildDirectory.set(asciiBuildRoot.resolve(project.name))

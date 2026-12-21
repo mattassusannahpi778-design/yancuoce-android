@@ -77,7 +77,7 @@ if (-not $SkipGradleBuild) {
 
 $BuiltApk = Join-Path $AndroidDir "app\build\outputs\apk\release\app-release.apk"
 if (-not (Test-Path $BuiltApk)) {
-    $AltApk = "D:\yancuoce_build\app\outputs\apk\release\app-release.apk"
+    $AltApk = "E:\yancuoce_build\app\outputs\apk\release\app-release.apk"
     if (Test-Path $AltApk) { $BuiltApk = $AltApk }
 }
 if (-not (Test-Path $BuiltApk)) {

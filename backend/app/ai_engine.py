@@ -17,24 +17,55 @@ from .config import settings
 
 
 @dataclass
-class LlmConfigOverride:
-    api_key: str | None = None
-    base_url: str | None = None
-    model: str | None = None
-    vision_model: str | None = None
+class DualLlmConfig:
+    """
+    Two completely independent cloud model API channels (Admin-managed):
+      1) OCR Channel: Photo -> LaTeX formula + diagram bounding box extraction
+      2) Analysis Channel: 3-level taxonomy classification, recurrence clustering, diagnosis & variants
+    """
 
-    def effective_key(self) -> str:
-        return (self.api_key or settings.llm_api_key or "").strip()
+    ocr_base_url: str = ""
+    ocr_api_key: str = ""
+    ocr_model: str = ""
+    ocr_thinking_level: str = "low"  # default | minimal | low | medium | high
 
-    def effective_base_url(self) -> str:
-        url = (self.base_url or settings.llm_base_url or "https://api.deepseek.com/v1").strip()
-        return url.rstrip("/")
+    analysis_base_url: str = ""
+    analysis_api_key: str = ""
+    analysis_model: str = ""
+    analysis_thinking_level: str = "medium"  # default | minimal | low | medium | high
 
-    def effective_model(self) -> str:
-        return (self.model or settings.llm_model or "deepseek-chat").strip()
+    def effective_ocr(self) -> tuple[str, str, str, str]:
+        base = (self.ocr_base_url or settings.llm_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip().rstrip("/")
+        key = (self.ocr_api_key or settings.llm_api_key or "").strip()
+        model = (self.ocr_model or settings.llm_vision_model or "qwen-vl-max").strip()
+        level = (self.ocr_thinking_level or "default").strip().lower()
+        return base, key, model, level
 
-    def effective_vision_model(self) -> str:
-        return (self.vision_model or settings.llm_vision_model or self.effective_model()).strip()
+    def effective_analysis(self) -> tuple[str, str, str, str]:
+        base = (self.analysis_base_url or settings.llm_base_url or "https://api.deepseek.com/v1").strip().rstrip("/")
+        key = (self.analysis_api_key or settings.llm_api_key or "").strip()
+        model = (self.analysis_model or settings.llm_model or "deepseek-chat").strip()
+        level = (self.analysis_thinking_level or "default").strip().lower()
+        return base, key, model, level
+
+
+def normalize_latex_for_katex(text: str) -> str:
+    """
+    Sanitize & normalize LLM-emitted LaTeX so offline KaTeX never renders garbled symbols:
+      - Converts \\[ ... \\] -> $$ ... $$ and \\( ... \\) -> $ ... $
+      - Fixes stray Chinese commas/brackets inside math spans
+      - Normalizes common non-standard commands
+    """
+    if not text:
+        return ""
+    s = text.replace("\\[", "$$").replace("\\]", "$$")
+    s = s.replace("\\(", "$").replace("\\)", "$")
+    s = s.replace("\\\\frac", "\\frac").replace("\\\\iint", "\\iint").replace("\\\\int", "\\int")
+    return s.strip()
+
+
+# Backwards-compatible alias
+LlmConfigOverride = DualLlmConfig
 
 
 def _char_ngrams(text: str, n: int = 2) -> dict[str, int]:
@@ -119,29 +150,168 @@ def _extract_json_block(raw: str) -> dict[str, Any]:
     return json.loads(text)
 
 
+def _is_native_gemini_url(base_url: str) -> bool:
+    u = base_url.lower().rstrip("/")
+    return "generativelanguage.googleapis.com" in u and not u.endswith("/openai")
+
+
+async def list_available_models(base_url: str, api_key: str) -> list[str]:
+    """
+    Auto-fetch available model IDs from either:
+      - Google Gemini native v1beta (`GET {base_url}/models?key={api_key}`)
+      - OpenAI-compatible endpoints (`GET {base_url}/models` with Bearer token)
+    """
+    clean_base = base_url.strip().rstrip("/")
+    clean_key = api_key.strip()
+    if not clean_base or not clean_key:
+        raise ValueError("请先填写 Base URL 与 API Key")
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        if _is_native_gemini_url(clean_base):
+            resp = await client.get(f"{clean_base}/models", params={"key": clean_key})
+            resp.raise_for_status()
+            raw_models = resp.json().get("models", [])
+            names = [
+                m["name"].removeprefix("models/")
+                for m in raw_models
+                if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            ]
+            # Sort newest Gemini 3.5 / 3.1 / 3 / 2.5 models first
+            def rank(n: str) -> tuple[int, str]:
+                if "gemini-3.5" in n:
+                    return (0, n)
+                if "gemini-3.1" in n:
+                    return (1, n)
+                if "gemini-3-" in n:
+                    return (2, n)
+                if "gemini-2.5" in n:
+                    return (3, n)
+                return (4, n)
+
+            return sorted(dict.fromkeys(names), key=rank)
+        else:
+            resp = await client.get(
+                f"{clean_base}/models",
+                headers={"Authorization": f"Bearer {clean_key}"},
+            )
+            resp.raise_for_status()
+            data = resp.json().get("data", [])
+            names = [m["id"] for m in data if isinstance(m, dict) and m.get("id")]
+            return sorted(dict.fromkeys(names))
+
+
+async def _call_gemini_native(
+    base_url: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    temperature: float = 0.2,
+    thinking_level: str = "default",
+) -> str:
+    """
+    Native Google Gemini REST API (`.../v1beta/models/{model}:generateContent?key=...`).
+    Supports systemInstruction, multimodal inlineData (JPEG/PNG base64), thinkingConfig.thinkingLevel, and JSON output.
+    """
+    model_name = model.removeprefix("models/").strip()
+    url = f"{base_url.rstrip('/')}/models/{model_name}:generateContent"
+
+    system_texts: list[str] = []
+    contents: list[dict[str, Any]] = []
+
+    for msg in messages:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        if role == "system":
+            if isinstance(content, str) and content.strip():
+                system_texts.append(content.strip())
+            continue
+
+        parts: list[dict[str, Any]] = []
+        if isinstance(content, str):
+            parts.append({"text": content})
+        elif isinstance(content, list):
+            for item in content:
+                if item.get("type") == "text":
+                    parts.append({"text": item.get("text", "")})
+                elif item.get("type") == "image_url":
+                    img_url = item.get("image_url", {}).get("url", "")
+                    if img_url.startswith("data:") and ";base64," in img_url:
+                        header, b64 = img_url.split(";base64,", 1)
+                        mime = header.removeprefix("data:") or "image/jpeg"
+                        parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        if parts:
+            contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
+
+    gen_cfg: dict[str, Any] = {
+        "temperature": temperature,
+        "responseMimeType": "application/json",
+    }
+    clean_level = (thinking_level or "default").strip().lower()
+    if clean_level in {"minimal", "low", "medium", "high"}:
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": clean_level.upper()}
+
+    payload: dict[str, Any] = {
+        "contents": contents,
+        "generationConfig": gen_cfg,
+    }
+    if system_texts:
+        payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_texts)}]}
+
+    async with httpx.AsyncClient(timeout=90.0) as client:
+        resp = await client.post(url, params={"key": api_key}, json=payload)
+        # Fallback if a specific model does not support thinkingConfig
+        if resp.status_code == 400 and "thinkingConfig" in gen_cfg:
+            gen_cfg.pop("thinkingConfig", None)
+            resp = await client.post(url, params={"key": api_key}, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise RuntimeError(f"Gemini returned no candidates: {str(data)[:200]}")
+        parts = candidates[0].get("content", {}).get("parts", [])
+        visible_texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text") and not p.get("thought")]
+        if visible_texts:
+            return "\n".join(visible_texts)
+        return "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text"))
+
+
 async def _call_openai_chat(
     messages: list[dict[str, Any]],
-    override: LlmConfigOverride,
+    override: DualLlmConfig,
     use_vision: bool = False,
     temperature: float = 0.2,
 ) -> str:
-    api_key = override.effective_key()
+    base_url, api_key, model, thinking_level = override.effective_ocr() if use_vision else override.effective_analysis()
     if not api_key:
         raise RuntimeError("NO_LLM_API_KEY")
 
-    model = override.effective_vision_model() if use_vision else override.effective_model()
-    url = f"{override.effective_base_url()}/chat/completions"
+    if _is_native_gemini_url(base_url):
+        return await _call_gemini_native(
+            base_url,
+            api_key,
+            model,
+            messages,
+            temperature=temperature,
+            thinking_level=thinking_level,
+        )
+
+    url = f"{base_url}/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "temperature": temperature,
     }
-    async with httpx.AsyncClient(timeout=45.0) as client:
+    if thinking_level in {"low", "medium", "high"}:
+        payload["reasoning_effort"] = thinking_level
+    async with httpx.AsyncClient(timeout=90.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code == 400 and "reasoning_effort" in payload:
+            payload.pop("reasoning_effort", None)
+            resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]
@@ -371,27 +541,14 @@ async def classify_mistake(
 
     llm_result: dict[str, Any] | None = None
     used_live_llm = False
-    if override.effective_key():
+    _, analysis_key, _, _ = override.effective_analysis()
+    if analysis_key:
         try:
-            if image_base64:
-                content_parts: list[dict[str, Any]] = [
-                    {"type": "text", "text": user_text},
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{image_base64}"},
-                    },
-                ]
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": content_parts},
-                ]
-                raw = await _call_openai_chat(messages, override, use_vision=True)
-            else:
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_text},
-                ]
-                raw = await _call_openai_chat(messages, override, use_vision=False)
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_text},
+            ]
+            raw = await _call_openai_chat(messages, override, use_vision=False)
             llm_result = _extract_json_block(raw)
             used_live_llm = True
         except Exception:
@@ -444,6 +601,8 @@ async def classify_mistake(
     else:
         llm_result["matched_existing_pattern_id"] = None
 
+    llm_result["error_cause_diagnosis"] = normalize_latex_for_katex(str(llm_result.get("error_cause_diagnosis", "")))
+    llm_result["ai_solution_latex"] = normalize_latex_for_katex(str(llm_result.get("ai_solution_latex", "")))
     llm_result["used_live_llm"] = used_live_llm
     return llm_result
 
@@ -451,23 +610,30 @@ async def classify_mistake(
 async def extract_question_from_image(
     image_base64: str,
     subject_hint: str,
-    override: LlmConfigOverride,
+    override: DualLlmConfig,
 ) -> dict[str, Any]:
-    """Multimodal vision OCR: extract clean Markdown + LaTeX question stem from cropped photo."""
+    """
+    Channel 1 (OCR & Diagram Extraction API):
+    Extracts clean KaTeX-ready Markdown/LaTeX stem + options AND detects if the photo
+    contains a geometric/function/tree diagram (`diagram_bbox` in [ymin, xmin, ymax, xmax] 0..1000).
+    """
     system_prompt = (
-        "你是考研数理与408专业课高精视觉识题引擎。请将图片中的错题精准还原为 Markdown + KaTeX LaTeX 文本。\n"
-        "数学公式行内用 $...$，独立公式用 $$...$$。保留所有上下标、积分限、矩阵与选项。\n"
+        "你是考研数理与408专业课高精视觉识题与配图定位引擎（API 通道 1）。\n"
+        "请将图片中的错题精准还原为 Markdown + KaTeX LaTeX 文本：\n"
+        "1) 所有数学公式行内必须用 $...$，独立公式用 $$...$$，严禁出现乱码或未闭合括号。\n"
+        "2) 若图中包含几何图形、函数坐标系、电路/树/图结构等配图，请将 has_diagram 设为 true，并给出配图区域归一化坐标 diagram_bbox: [ymin, xmin, ymax, xmax]（范围 0~1000），以便客户端精准裁切保留原图。\n"
         "严格输出 JSON：\n"
-        '{"subject": "考研数学|线性代数|408 计算机专业基础", "stem_latex": "完整题干", "options": ["A. ...", "B. ..."], "diagram_note": "如含几何图/树图简要说明，无则空串"}'
+        '{"subject": "考研数学|线性代数|408 计算机专业基础", "stem_latex": "完整题干(KaTeX)", "options": ["A. ..."], "has_diagram": false, "diagram_bbox": null, "diagram_note": "配图简要说明"}'
     )
-    if override.effective_key() and image_base64:
+    _, ocr_key, _, _ = override.effective_ocr()
+    if ocr_key and image_base64:
         try:
             messages = [
                 {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": f"学科提示：{subject_hint or '自动判断'}，请精准识图还原公式。"},
+                        {"type": "text", "text": f"学科提示：{subject_hint or '自动判断'}，请精准识图还原公式并定位配图。"},
                         {
                             "type": "image_url",
                             "image_url": {"url": f"data:image/jpeg;base64,{image_base64}"},
@@ -477,12 +643,12 @@ async def extract_question_from_image(
             ]
             raw = await _call_openai_chat(messages, override, use_vision=True)
             parsed = _extract_json_block(raw)
+            parsed["stem_latex"] = normalize_latex_for_katex(str(parsed.get("stem_latex", "")))
             parsed["used_live_llm"] = True
             return parsed
         except Exception:
             pass
 
-    # Clean fallback when running offline/without key
     return {
         "subject": subject_hint or "考研数学",
         "stem_latex": (
@@ -490,7 +656,9 @@ async def extract_question_from_image(
             "计算二重积分 $I = \\iint_D (x + y)\\,dx\\,dy$。"
         ),
         "options": [],
-        "diagram_note": "已接收裁切图片（当前处于离线演示模式，配置多模态 API Key 后将实时识别图片公式，可直接在下方编辑修正题干）。",
+        "has_diagram": bool(image_base64),
+        "diagram_bbox": [100, 100, 900, 900] if image_base64 else None,
+        "diagram_note": "已通过【识题提取通道】处理图片（管理员在后台配置视觉模型 Key 后将实时识别手写/印刷公式并自动裁切保留配图）。",
         "used_live_llm": False,
     }
 
@@ -500,10 +668,11 @@ async def diagnose_mistake(
     stem_latex: str,
     specific_pattern: str,
     user_wrong_note: str,
-    override: LlmConfigOverride,
+    override: DualLlmConfig,
 ) -> dict[str, Any]:
-    """Deep error-cause diagnosis & structured step-by-step LaTeX walkthrough."""
-    if override.effective_key():
+    """Channel 2 (Analysis API): Deep error-cause diagnosis & structured step-by-step LaTeX walkthrough."""
+    _, analysis_key, _, _ = override.effective_analysis()
+    if analysis_key:
         try:
             prompt = (
                 "你是考研名师，请针对以下错题给出深度错因诊断与分步解析，输出严格 JSON：\n"
@@ -512,8 +681,10 @@ async def diagnose_mistake(
                 '"checklist": ["下一次遇到此类题的检查项1", "检查项2", "检查项3"]}\n\n'
                 f"学科：{subject}\n归类题型：{specific_pattern}\n题干：{stem_latex}\n用户错因：{user_wrong_note}"
             )
-            raw = await _call_openai_chat([{"role": "user", "content": prompt}], override)
+            raw = await _call_openai_chat([{"role": "user", "content": prompt}], override, use_vision=False)
             res = _extract_json_block(raw)
+            res["error_cause"] = normalize_latex_for_katex(str(res.get("error_cause", "")))
+            res["step_by_step_latex"] = normalize_latex_for_katex(str(res.get("step_by_step_latex", "")))
             res["used_live_llm"] = True
             return res
         except Exception:
@@ -539,10 +710,11 @@ async def generate_variant_problem(
     chapter: str,
     core_topic: str,
     specific_pattern: str,
-    override: LlmConfigOverride,
+    override: DualLlmConfig,
 ) -> dict[str, Any]:
-    """Generate a brand-new isomorphic practice problem testing the EXACT same Level-3 pattern."""
-    if override.effective_key():
+    """Channel 2 (Analysis API): Generate a brand-new isomorphic practice problem testing the EXACT same Level-3 pattern."""
+    _, analysis_key, _, _ = override.effective_analysis()
+    if analysis_key:
         try:
             prompt = (
                 "你是考研真题命题组专家。请针对下面这道错题所属的精准考点，命制一道【全新但同构】的变式巩固题：\n"
@@ -551,8 +723,11 @@ async def generate_variant_problem(
                 '{"stem_latex": "新题干(KaTeX LaTeX)", "answer_latex": "简洁标准答案", "analysis_latex": "完整分步解析", "target_pattern": "考查的精准题型"}\n\n'
                 f"学科：{subject}\n三级考点：{chapter} -> {core_topic} -> {specific_pattern}\n原错题：{stem_latex}"
             )
-            raw = await _call_openai_chat([{"role": "user", "content": prompt}], override, temperature=0.55)
+            raw = await _call_openai_chat([{"role": "user", "content": prompt}], override, use_vision=False, temperature=0.55)
             res = _extract_json_block(raw)
+            res["stem_latex"] = normalize_latex_for_katex(str(res.get("stem_latex", "")))
+            res["answer_latex"] = normalize_latex_for_katex(str(res.get("answer_latex", "")))
+            res["analysis_latex"] = normalize_latex_for_katex(str(res.get("analysis_latex", "")))
             res["target_pattern"] = res.get("target_pattern") or specific_pattern
             res["used_live_llm"] = True
             return res

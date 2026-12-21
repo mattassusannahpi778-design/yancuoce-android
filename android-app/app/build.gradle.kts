@@ -36,7 +36,7 @@ android {
             useSupportLibrary = true
         }
 
-        buildConfigField("String", "DEFAULT_CLOUD_URL", "\"http://10.0.2.2:8000\"")
+        buildConfigField("String", "DEFAULT_CLOUD_URL", "\"http://172.29.30.212:8000\"")
         buildConfigField("String", "OTA_MANIFEST_URL", "\"$otaManifestUrl\"")
     }
 

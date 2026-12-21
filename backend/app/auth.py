@@ -72,3 +72,12 @@ async def get_current_user(
             detail="账号不存在",
         )
     return user
+
+
+async def require_admin(user: User = Depends(get_current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="仅管理员有权修改云端大模型配置",
+        )
+    return user

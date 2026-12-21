@@ -5,67 +5,41 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.yancuoce.app.system.OtaCheckResult
 import com.yancuoce.app.ui.components.CollectOutcomeSheet
-import com.yancuoce.app.ui.screens.CaptureMistakeScreen
+import com.yancuoce.app.ui.components.SilkyTwoTabDock
 import com.yancuoce.app.ui.screens.ComparePatternScreen
-import com.yancuoce.app.ui.screens.ExamLibraryScreen
-import com.yancuoce.app.ui.screens.HomeDeskScreen
+import com.yancuoce.app.ui.screens.FeedbackPlaceholderScreen
+import com.yancuoce.app.ui.screens.LoginGateScreen
 import com.yancuoce.app.ui.screens.MistakeDetailScreen
 import com.yancuoce.app.ui.screens.OtaUpdateDialog
 import com.yancuoce.app.ui.screens.ProfileSettingsScreen
-import com.yancuoce.app.ui.screens.TaxonomyAtlasScreen
+import com.yancuoce.app.ui.screens.WorkspaceHubScreen
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 import com.yancuoce.app.ui.theme.YanCuoCeTheme
 import com.yancuoce.app.ui.viewmodel.MainViewModel
-
-private data class BottomTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-)
-
-private val bottomTabs = listOf(
-    BottomTab("home", "案头", Icons.Outlined.Dashboard),
-    BottomTab("exams", "真题", Icons.Outlined.AutoStories),
-    BottomTab("capture", "录题", Icons.Outlined.CameraAlt),
-    BottomTab("taxonomy", "图谱", Icons.Outlined.AccountTree),
-    BottomTab("settings", "系统", Icons.Outlined.Tune),
-)
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -75,8 +49,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val settings by viewModel.settings.collectAsState()
+            val isSyncing by viewModel.isSyncing.collectAsState()
+            val loginError by viewModel.loginError.collectAsState()
             YanCuoCeTheme(themeMode = settings.themeMode) {
-                YanCuoCeRoot(viewModel = viewModel)
+                if (!settings.isLoggedIn) {
+                    LoginGateScreen(
+                        defaultCloudUrl = settings.cloudBaseUrl,
+                        isBusy = isSyncing,
+                        errorHint = loginError,
+                        onSaveCloudUrl = { url -> viewModel.saveCloudUrls(url, settings.otaManifestUrl) },
+                        onLogin = viewModel::loginCloud,
+                        onRegister = viewModel::registerCloud,
+                    )
+                } else {
+                    YanCuoCeRoot(viewModel = viewModel)
+                }
             }
         }
     }
@@ -87,6 +74,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     val palette = LocalEditorialColors.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     val settings by viewModel.settings.collectAsState()
     val mistakes by viewModel.mistakes.collectAsState()
@@ -103,10 +91,18 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     val otaCheckResult by viewModel.otaCheckResult.collectAsState()
     val otaDownloadState by viewModel.otaDownloadState.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
+    val adminLlmConfig by viewModel.adminLlmConfig.collectAsState()
+    val isAdminSaving by viewModel.isAdminSaving.collectAsState()
+    val ocrModels by viewModel.ocrModels.collectAsState()
+    val analysisModels by viewModel.analysisModels.collectAsState()
+    val isFetchingOcrModels by viewModel.isFetchingOcrModels.collectAsState()
+    val isFetchingAnalysisModels by viewModel.isFetchingAnalysisModels.collectAsState()
 
-    // Silent OTA update check on cold start
-    LaunchedEffect(Unit) {
+    LaunchedEffect(settings.isAdmin, settings.authToken) {
         viewModel.checkOtaUpdate(silentIfUpToDate = true)
+        if (settings.isAdmin) {
+            viewModel.loadAdminLlmConfig()
+        }
     }
 
     LaunchedEffect(toastMessage) {
@@ -116,117 +112,93 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
         }
     }
 
-    val navBackStack by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStack?.destination?.route
-    val showBottomBar = currentRoute in bottomTabs.map { it.route }
-
-    fun switchTab(route: String) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
-
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = palette.paperCanvas,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                Surface(
-                    color = palette.paperElevated,
-                    border = BorderStroke(1.dp, palette.hairline),
-                ) {
-                    NavigationBar(
-                        containerColor = palette.paperElevated,
-                        tonalElevation = 0.dp,
-                    ) {
-                        bottomTabs.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { switchTab(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = palette.prussianCobalt,
-                                    selectedTextColor = palette.prussianCobalt,
-                                    indicatorColor = palette.prussianCobaltSoft,
-                                    unselectedIconColor = palette.inkMuted,
-                                    unselectedTextColor = palette.inkMuted,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = 78.dp),
+            )
         },
-    ) { innerPadding ->
+    ) { _ ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(innerPadding),
+                .statusBarsPadding(),
         ) {
-            NavHost(navController = navController, startDestination = "home") {
-                composable("home") {
-                    HomeDeskScreen(
-                        settings = settings,
-                        mistakes = mistakes,
-                        taxonomyNodes = taxonomyNodes,
-                        onToggleTheme = viewModel::toggleTheme,
-                        onOpenMistake = { id -> navController.navigate("mistake/$id") },
-                        onOpenComparePattern = { nodeId -> navController.navigate("compare/$nodeId") },
-                        onNavigateExams = { switchTab("exams") },
-                        onNavigateCapture = { switchTab("capture") },
-                        onExportPdf = { viewModel.exportPdfBooklet() },
-                    )
-                }
+            NavHost(navController = navController, startDestination = "main") {
+                composable("main") {
+                    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+                    val continuousFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, 1f)
 
-                composable("exams") {
-                    ExamLibraryScreen(
-                        exams = exams,
-                        allQuestions = allQuestions,
-                        collectedMistakes = mistakes,
-                        isCollecting = isCollecting,
-                        onCollectQuestion = viewModel::collectFromExamQuestion,
-                        onImportMarkdown = viewModel::importExamMarkdown,
-                    )
-                }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = 76.dp),
+                        ) { page ->
+                            when (page) {
+                                0 -> FeedbackPlaceholderScreen(settings = settings)
+                                else -> WorkspaceHubScreen(
+                                    settings = settings,
+                                    exams = exams,
+                                    allQuestions = allQuestions,
+                                    mistakes = mistakes,
+                                    taxonomyNodes = taxonomyNodes,
+                                    isCollecting = isCollecting,
+                                    isOcrBusy = isOcrBusy,
+                                    onToggleTheme = viewModel::toggleTheme,
+                                    onOpenSettings = { navController.navigate("settings") },
+                                    onCollectExamQuestion = viewModel::collectFromExamQuestion,
+                                    onImportMarkdown = viewModel::importExamMarkdown,
+                                    onRunOcr = viewModel::runOcrOnBitmap,
+                                    onCollectManualOrPhoto = viewModel::collectManualOrPhotoMistake,
+                                    onOpenMistake = { id -> navController.navigate("mistake/$id") },
+                                    onOpenComparePattern = { nodeId -> navController.navigate("compare/$nodeId") },
+                                    onRenameNode = viewModel::renameTaxonomy,
+                                    onMergeNodes = viewModel::mergeTaxonomy,
+                                )
+                            }
+                        }
 
-                composable("capture") {
-                    CaptureMistakeScreen(
-                        isOcrBusy = isOcrBusy,
-                        isCollecting = isCollecting,
-                        onRunOcr = viewModel::runOcrOnBitmap,
-                        onCollectMistake = viewModel::collectManualOrPhotoMistake,
-                    )
-                }
-
-                composable("taxonomy") {
-                    TaxonomyAtlasScreen(
-                        nodes = taxonomyNodes,
-                        mistakes = mistakes,
-                        onOpenMistake = { id -> navController.navigate("mistake/$id") },
-                        onOpenComparePattern = { nodeId -> navController.navigate("compare/$nodeId") },
-                        onRenameNode = viewModel::renameTaxonomy,
-                        onMergeNodes = viewModel::mergeTaxonomy,
-                    )
+                        // Floating Silky 2-Tab Capsule Dock
+                        SilkyTwoTabDock(
+                            selectedIndex = pagerState.currentPage,
+                            pageFraction = continuousFraction,
+                            onSelect = { target ->
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(target)
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
                 }
 
                 composable("settings") {
                     ProfileSettingsScreen(
                         settings = settings,
+                        adminLlmConfig = adminLlmConfig,
+                        ocrModels = ocrModels,
+                        analysisModels = analysisModels,
+                        isFetchingOcrModels = isFetchingOcrModels,
+                        isFetchingAnalysisModels = isFetchingAnalysisModels,
+                        isAdminSaving = isAdminSaving,
                         mistakeCount = mistakes.size,
                         nodeCount = taxonomyNodes.size,
                         isSyncing = isSyncing,
+                        onRefreshAdminConfig = viewModel::loadAdminLlmConfig,
+                        onFetchModels = { ch, url, key -> viewModel.fetchModelsForChannel(ch, url, key, silent = false) },
+                        onBack = { navController.popBackStack() },
                         onToggleTheme = viewModel::toggleTheme,
                         onLogin = viewModel::loginCloud,
                         onRegister = viewModel::registerCloud,
                         onLogout = viewModel::logoutCloud,
                         onSyncNow = viewModel::syncNow,
-                        onSaveLlm = viewModel::saveLlmSettings,
+                        onSaveAdminDualLlm = viewModel::saveAdminDualLlmConfig,
                         onSaveUrls = viewModel::saveCloudUrls,
                         onExportPdf = { viewModel.exportPdfBooklet() },
                         onExportEncryptedBackup = viewModel::exportEncryptedVault,
@@ -270,7 +242,6 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
         }
     }
 
-    // Global AI Classification + Recurrence Alert Bottom Sheet
     latestOutcome?.let { outcome ->
         CollectOutcomeSheet(
             outcome = outcome,
@@ -280,7 +251,6 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
         )
     }
 
-    // Global OTA Update Dialog
     val updateResult = otaCheckResult
     if (updateResult is OtaCheckResult.UpdateAvailable) {
         OtaUpdateDialog(

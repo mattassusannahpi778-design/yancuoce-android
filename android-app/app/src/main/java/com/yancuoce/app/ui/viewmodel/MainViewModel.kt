@@ -20,6 +20,7 @@ import com.yancuoce.app.data.repository.CollectMistakeOutcome
 import com.yancuoce.app.domain.DiagnosisDraft
 import com.yancuoce.app.domain.FsrsEngine
 import com.yancuoce.app.domain.VariantProblemDraft
+import com.yancuoce.app.network.AdminDualLlmConfig
 import com.yancuoce.app.system.EncryptedBackupManager
 import com.yancuoce.app.system.OtaCheckResult
 import com.yancuoce.app.system.OtaDownloadState
@@ -103,6 +104,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing = _isSyncing.asStateFlow()
+
+    private val _loginError = MutableStateFlow<String?>(null)
+    val loginError = _loginError.asStateFlow()
+
+    private val _adminLlmConfig = MutableStateFlow(AdminDualLlmConfig())
+    val adminLlmConfig = _adminLlmConfig.asStateFlow()
+
+    private val _isAdminSaving = MutableStateFlow(false)
+    val isAdminSaving = _isAdminSaving.asStateFlow()
+
+    private val _ocrModels = MutableStateFlow<List<String>>(emptyList())
+    val ocrModels = _ocrModels.asStateFlow()
+
+    private val _analysisModels = MutableStateFlow<List<String>>(emptyList())
+    val analysisModels = _analysisModels.asStateFlow()
+
+    private val _isFetchingOcrModels = MutableStateFlow(false)
+    val isFetchingOcrModels = _isFetchingOcrModels.asStateFlow()
+
+    private val _isFetchingAnalysisModels = MutableStateFlow(false)
+    val isFetchingAnalysisModels = _isFetchingAnalysisModels.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -203,20 +225,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun runOcrOnBitmap(bitmap: Bitmap, subjectHint: String, onExtracted: (String, String, String) -> Unit) {
+    fun runOcrOnBitmap(
+        bitmap: Bitmap,
+        subjectHint: String,
+        onExtracted: (String, String, String, Bitmap?) -> Unit,
+    ) {
         viewModelScope.launch {
             _isOcrBusy.value = true
             try {
                 val b64 = withContext(Dispatchers.IO) { bitmapToBase64(bitmap) }
                 val res = repo.extractQuestionFromImage(b64, subjectHint)
-                onExtracted(res.subject, res.stemLatex, res.diagramNote)
-                _toastMessage.value = if (res.usedLiveCloudAi) "多模态视觉识图完成" else "已载入识图草稿，可直接校对公式"
+                val fullStem = buildString {
+                    append(res.stemLatex.trim())
+                    if (res.options.isNotEmpty() && !res.stemLatex.contains("A.")) {
+                        append("\n\n")
+                        append(res.options.joinToString("   "))
+                    }
+                }
+                val diagramBmp = withContext(Dispatchers.IO) {
+                    cropDiagramFromBbox(bitmap, res.hasDiagram, res.diagramBbox)
+                }
+                onExtracted(res.subject, fullStem, res.diagramNote, diagramBmp)
+                _toastMessage.value = if (res.usedLiveCloudAi) {
+                    if (diagramBmp != null) "识图完成：已还原公式并精准提取原题配图" else "多模态视觉识图完成"
+                } else {
+                    "已载入识图草稿，可直接校对公式"
+                }
             } catch (e: Exception) {
                 _toastMessage.value = "识图异常：${e.message}"
             } finally {
                 _isOcrBusy.value = false
             }
         }
+    }
+
+    private fun cropDiagramFromBbox(source: Bitmap, hasDiagram: Boolean, bbox: List<Int>?): Bitmap? {
+        if (!hasDiagram || bbox == null || bbox.size != 4) return null
+        val ymin = (bbox[0].coerceIn(0, 999) / 1000f * source.height).toInt()
+        val xmin = (bbox[1].coerceIn(0, 999) / 1000f * source.width).toInt()
+        val ymax = (bbox[2].coerceIn(1, 1000) / 1000f * source.height).toInt()
+        val xmax = (bbox[3].coerceIn(1, 1000) / 1000f * source.width).toInt()
+        val padY = (source.height * 0.02f).toInt()
+        val padX = (source.width * 0.02f).toInt()
+        val x = (xmin - padX).coerceIn(0, source.width - 1)
+        val y = (ymin - padY).coerceIn(0, source.height - 1)
+        val w = ((xmax + padX) - x).coerceIn(1, source.width - x)
+        val h = ((ymax + padY) - y).coerceIn(1, source.height - y)
+        if (w < 24 || h < 24) return null
+        return runCatching { Bitmap.createBitmap(source, x, y, w, h) }.getOrNull()
     }
 
     fun submitFsrsReview(mistakeId: String, rating: Int) {
@@ -294,11 +350,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loginCloud(account: String, password: String) {
         viewModelScope.launch {
             _isSyncing.value = true
+            _loginError.value = null
             try {
                 val msg = repo.loginAndSync(account, password)
                 _toastMessage.value = msg
+                loadAdminLlmConfig()
             } catch (e: Exception) {
-                _toastMessage.value = "登录失败：${e.message}"
+                val err = "登录失败：${e.message}"
+                _loginError.value = err
+                _toastMessage.value = err
             } finally {
                 _isSyncing.value = false
             }
@@ -308,13 +368,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun registerCloud(username: String, email: String, password: String, targetExam: String) {
         viewModelScope.launch {
             _isSyncing.value = true
+            _loginError.value = null
             try {
                 val msg = repo.registerAndSync(username, email, password, targetExam)
                 _toastMessage.value = msg
             } catch (e: Exception) {
-                _toastMessage.value = "注册失败：${e.message}"
+                val err = "注册失败：${e.message}"
+                _loginError.value = err
+                _toastMessage.value = err
             } finally {
                 _isSyncing.value = false
+            }
+        }
+    }
+
+    fun loadAdminLlmConfig() {
+        viewModelScope.launch {
+            val s = settings.value
+            if (!s.isAdmin || !s.isLoggedIn) return@launch
+            runCatching { repo.api.fetchAdminLlmConfig(s) }
+                .onSuccess { cfg ->
+                    _adminLlmConfig.value = cfg
+                    // Auto-fetch live model lists for configured channels
+                    if (cfg.ocrHasKey && cfg.ocrBaseUrl.isNotBlank()) {
+                        fetchModelsForChannel("ocr", cfg.ocrBaseUrl, "__SAVED__", silent = true)
+                    }
+                    if (cfg.analysisHasKey && cfg.analysisBaseUrl.isNotBlank()) {
+                        fetchModelsForChannel("analysis", cfg.analysisBaseUrl, "__SAVED__", silent = true)
+                    }
+                }
+        }
+    }
+
+    fun fetchModelsForChannel(
+        channel: String,
+        baseUrl: String,
+        apiKey: String,
+        silent: Boolean = false,
+    ) {
+        viewModelScope.launch {
+            if (channel == "ocr") _isFetchingOcrModels.value = true else _isFetchingAnalysisModels.value = true
+            try {
+                val list = repo.api.fetchAdminModels(settings.value, channel, baseUrl, apiKey)
+                if (channel == "ocr") _ocrModels.value = list else _analysisModels.value = list
+                if (!silent) {
+                    _toastMessage.value = "已拉取 ${list.size} 个可用模型"
+                }
+            } catch (e: Exception) {
+                if (!silent) {
+                    _toastMessage.value = "拉取模型失败：${e.message?.take(64)}"
+                }
+            } finally {
+                if (channel == "ocr") _isFetchingOcrModels.value = false else _isFetchingAnalysisModels.value = false
+            }
+        }
+    }
+
+    fun saveAdminDualLlmConfig(
+        ocrBaseUrl: String,
+        ocrApiKey: String,
+        ocrModel: String,
+        ocrThinkingLevel: String,
+        analysisBaseUrl: String,
+        analysisApiKey: String,
+        analysisModel: String,
+        analysisThinkingLevel: String,
+    ) {
+        viewModelScope.launch {
+            _isAdminSaving.value = true
+            try {
+                val updated = repo.api.updateAdminLlmConfig(
+                    settings = settings.value,
+                    ocrBaseUrl = ocrBaseUrl,
+                    ocrApiKey = ocrApiKey,
+                    ocrModel = ocrModel,
+                    ocrThinkingLevel = ocrThinkingLevel,
+                    analysisBaseUrl = analysisBaseUrl,
+                    analysisApiKey = analysisApiKey,
+                    analysisModel = analysisModel,
+                    analysisThinkingLevel = analysisThinkingLevel,
+                )
+                _adminLlmConfig.value = updated
+                _toastMessage.value = "管理员双模型与思考强度已热更新，全员立即生效"
+            } catch (e: Exception) {
+                _toastMessage.value = "更新云端模型失败：${e.message}"
+            } finally {
+                _isAdminSaving.value = false
             }
         }
     }

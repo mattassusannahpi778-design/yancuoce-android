@@ -27,19 +27,21 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .ai_engine import (
-    LlmConfigOverride,
+    DualLlmConfig,
     classify_mistake,
     diagnose_mistake,
     extract_question_from_image,
     generate_variant_problem,
+    list_available_models,
 )
-from .auth import create_access_token, get_current_user, hash_password, verify_password
+from .auth import create_access_token, get_current_user, hash_password, require_admin, verify_password
 from .config import settings
 from .database import (
     ExamPaper,
     ExamQuestion,
     Mistake,
     ReviewLog,
+    SystemConfig,
     TaxonomyNode,
     User,
     AsyncSessionLocal,
@@ -56,11 +58,53 @@ from .exam_importer import (
 from .fsrs import schedule_fsrs
 
 
+async def seed_default_admin(db: AsyncSession) -> None:
+    existing = (await db.execute(select(User).where(User.username == "admin"))).scalar_one_or_none()
+    if existing is None:
+        db.add(
+            User(
+                id="u-admin-root",
+                username="admin",
+                email="admin@yancuoce.app",
+                password_hash=hash_password("admin123456"),
+                display_name="系统管理员",
+                target_exam="考研数学二 + 408",
+                role="admin",
+            )
+        )
+        await db.commit()
+
+
+async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
+    row = (await db.execute(select(SystemConfig).where(SystemConfig.key == "dual_llm_config"))).scalar_one_or_none()
+    if row is None:
+        return DualLlmConfig(
+            ocr_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            ocr_api_key=settings.llm_api_key,
+            ocr_model=settings.llm_vision_model,
+            analysis_base_url=settings.llm_base_url,
+            analysis_api_key=settings.llm_api_key,
+            analysis_model=settings.llm_model,
+        )
+    data = json.loads(row.value_json or "{}")
+    return DualLlmConfig(
+        ocr_base_url=data.get("ocr_base_url", ""),
+        ocr_api_key=data.get("ocr_api_key", ""),
+        ocr_model=data.get("ocr_model", ""),
+        ocr_thinking_level=data.get("ocr_thinking_level", "low"),
+        analysis_base_url=data.get("analysis_base_url", ""),
+        analysis_api_key=data.get("analysis_api_key", ""),
+        analysis_model=data.get("analysis_model", ""),
+        analysis_thinking_level=data.get("analysis_thinking_level", "medium"),
+    )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
     async with AsyncSessionLocal() as db:
         await seed_exam_papers(db)
+        await seed_default_admin(db)
     yield
 
 
@@ -162,23 +206,30 @@ class ImportExamMarkdownRequest(BaseModel):
     markdown: str
 
 
+class AdminDualLlmConfigRequest(BaseModel):
+    ocr_base_url: str = ""
+    ocr_api_key: str = ""
+    ocr_model: str = ""
+    ocr_thinking_level: str = "low"
+    analysis_base_url: str = ""
+    analysis_api_key: str = ""
+    analysis_model: str = ""
+    analysis_thinking_level: str = "medium"
+
+
+class AdminFetchModelsRequest(BaseModel):
+    channel: str = "ocr"  # ocr | analysis
+    base_url: str = ""
+    api_key: str = ""
+
+
 class SyncPushRequest(BaseModel):
     taxonomy_nodes: list[dict[str, Any]] = Field(default_factory=list)
     mistakes: list[dict[str, Any]] = Field(default_factory=list)
 
 
-def _llm_override(
-    x_llm_api_key: str | None = Header(default=None),
-    x_llm_base_url: str | None = Header(default=None),
-    x_llm_model: str | None = Header(default=None),
-    x_llm_vision_model: str | None = Header(default=None),
-) -> LlmConfigOverride:
-    return LlmConfigOverride(
-        api_key=x_llm_api_key,
-        base_url=x_llm_base_url,
-        model=x_llm_model,
-        vision_model=x_llm_vision_model,
-    )
+async def _resolve_dual_llm_config(db: AsyncSession = Depends(get_db)) -> DualLlmConfig:
+    return await load_dual_llm_config(db)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -287,6 +338,7 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
             "email": user.email,
             "display_name": user.display_name,
             "target_exam": user.target_exam,
+            "role": user.role,
         },
     }
 
@@ -311,6 +363,7 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             "email": user.email,
             "display_name": user.display_name,
             "target_exam": user.target_exam,
+            "role": user.role,
         },
     }
 
@@ -323,7 +376,108 @@ async def auth_me(user: User = Depends(get_current_user)):
         "email": user.email,
         "display_name": user.display_name,
         "target_exam": user.target_exam,
+        "role": user.role,
     }
+
+
+# ---------------------------------------------------------------------------
+# Admin-Only Dual Cloud LLM Configuration (Hot-Swappable Anytime)
+# ---------------------------------------------------------------------------
+def _mask_key(k: str) -> str:
+    if not k:
+        return ""
+    if len(k) <= 8:
+        return "***"
+    return f"{k[:4]}****{k[-4:]}"
+
+
+@app.get("/api/v1/admin/llm-config")
+async def get_admin_llm_config(
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    cfg = await load_dual_llm_config(db)
+    ocr_url, ocr_key, ocr_model, ocr_level = cfg.effective_ocr()
+    ana_url, ana_key, ana_model, ana_level = cfg.effective_analysis()
+    return {
+        "ocr_base_url": ocr_url,
+        "ocr_api_key_masked": _mask_key(ocr_key),
+        "ocr_has_key": bool(ocr_key),
+        "ocr_model": ocr_model,
+        "ocr_thinking_level": ocr_level,
+        "analysis_base_url": ana_url,
+        "analysis_api_key_masked": _mask_key(ana_key),
+        "analysis_has_key": bool(ana_key),
+        "analysis_model": ana_model,
+        "analysis_thinking_level": ana_level,
+    }
+
+
+@app.put("/api/v1/admin/llm-config")
+async def update_admin_llm_config(
+    req: AdminDualLlmConfigRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    existing_cfg = await load_dual_llm_config(db)
+    merged = {
+        "ocr_base_url": req.ocr_base_url.strip() or existing_cfg.ocr_base_url,
+        "ocr_api_key": req.ocr_api_key.strip() if req.ocr_api_key.strip() else existing_cfg.ocr_api_key,
+        "ocr_model": req.ocr_model.strip() or existing_cfg.ocr_model,
+        "ocr_thinking_level": (req.ocr_thinking_level or existing_cfg.ocr_thinking_level or "low").strip().lower(),
+        "analysis_base_url": req.analysis_base_url.strip() or existing_cfg.analysis_base_url,
+        "analysis_api_key": req.analysis_api_key.strip() if req.analysis_api_key.strip() else existing_cfg.analysis_api_key,
+        "analysis_model": req.analysis_model.strip() or existing_cfg.analysis_model,
+        "analysis_thinking_level": (req.analysis_thinking_level or existing_cfg.analysis_thinking_level or "medium").strip().lower(),
+    }
+    row = (await db.execute(select(SystemConfig).where(SystemConfig.key == "dual_llm_config"))).scalar_one_or_none()
+    if row is None:
+        row = SystemConfig(
+            key="dual_llm_config",
+            value_json=json.dumps(merged, ensure_ascii=False),
+            updated_by=admin.username,
+            updated_at=utcnow(),
+        )
+        db.add(row)
+    else:
+        row.value_json = json.dumps(merged, ensure_ascii=False)
+        row.updated_by = admin.username
+        row.updated_at = utcnow()
+    await db.commit()
+    return {
+        "status": "updated",
+        "updated_by": admin.username,
+        "ocr_base_url": merged["ocr_base_url"],
+        "ocr_model": merged["ocr_model"],
+        "ocr_thinking_level": merged["ocr_thinking_level"],
+        "ocr_has_key": bool(merged["ocr_api_key"]),
+        "analysis_base_url": merged["analysis_base_url"],
+        "analysis_model": merged["analysis_model"],
+        "analysis_thinking_level": merged["analysis_thinking_level"],
+        "analysis_has_key": bool(merged["analysis_api_key"]),
+    }
+
+
+@app.post("/api/v1/admin/llm-models")
+async def fetch_admin_llm_models(
+    req: AdminFetchModelsRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Auto-fetch live model list from Gemini native or OpenAI-compatible provider."""
+    cfg = await load_dual_llm_config(db)
+    if req.channel == "analysis":
+        saved_url, saved_key, _, _ = cfg.effective_analysis()
+    else:
+        saved_url, saved_key, _, _ = cfg.effective_ocr()
+
+    base_url = req.base_url.strip() or saved_url
+    api_key = req.api_key.strip() if req.api_key.strip() and req.api_key.strip() != "__SAVED__" else saved_key
+    try:
+        models = await list_available_models(base_url, api_key)
+        return {"channel": req.channel, "base_url": base_url, "models": models}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"拉取模型列表失败：{str(exc)[:160]}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -402,13 +556,14 @@ async def import_exam_pdf(
 # ---------------------------------------------------------------------------
 # AI Core: OCR, Calibrated 3-Level Classify & Collect, Diagnosis, Variant
 # ---------------------------------------------------------------------------
+@app.post("/api/v1/ai/ocr-extract")
 @app.post("/api/v1/ai/ocr")
 async def ai_ocr(
     req: OcrRequest,
     user: User = Depends(get_current_user),
-    override: LlmConfigOverride = Depends(_llm_override),
+    dual_cfg: DualLlmConfig = Depends(_resolve_dual_llm_config),
 ):
-    return await extract_question_from_image(req.image_base64, req.subject_hint, override)
+    return await extract_question_from_image(req.image_base64, req.subject_hint, dual_cfg)
 
 
 @app.post("/api/v1/ai/classify-and-collect")
@@ -416,10 +571,10 @@ async def ai_classify_and_collect(
     req: CollectMistakeRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    override: LlmConfigOverride = Depends(_llm_override),
+    dual_cfg: DualLlmConfig = Depends(_resolve_dual_llm_config),
 ):
     """
-    Signature workflow:
+    Signature workflow (Channel 2 — Analysis & Taxonomy API):
     User confirms a question is a valuable mistake -> taps '错题收藏' ->
     Cloud AI classifies calibrated 3-level taxonomy -> checks existing user patterns ->
     Links or creates TaxonomyNode -> returns recurrence alert if user missed this pattern before!
@@ -440,7 +595,7 @@ async def ai_classify_and_collect(
         stem_latex=req.stem_latex,
         user_wrong_note=req.user_wrong_note,
         existing_nodes=existing_dicts,
-        override=override,
+        override=dual_cfg,
         image_base64=req.image_base64,
         hint_chapter=req.hint_chapter,
         hint_core_topic=req.hint_core_topic,
@@ -545,10 +700,10 @@ async def ai_diagnose(
     req: DiagnoseRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    override: LlmConfigOverride = Depends(_llm_override),
+    dual_cfg: DualLlmConfig = Depends(_resolve_dual_llm_config),
 ):
     result = await diagnose_mistake(
-        req.subject, req.stem_latex, req.specific_pattern, req.user_wrong_note, override
+        req.subject, req.stem_latex, req.specific_pattern, req.user_wrong_note, dual_cfg
     )
     if req.mistake_id:
         m = (
@@ -568,10 +723,10 @@ async def ai_diagnose(
 async def ai_variant(
     req: VariantRequest,
     user: User = Depends(get_current_user),
-    override: LlmConfigOverride = Depends(_llm_override),
+    dual_cfg: DualLlmConfig = Depends(_resolve_dual_llm_config),
 ):
     return await generate_variant_problem(
-        req.subject, req.stem_latex, req.chapter, req.core_topic, req.specific_pattern, override
+        req.subject, req.stem_latex, req.chapter, req.core_topic, req.specific_pattern, dual_cfg
     )
 
 

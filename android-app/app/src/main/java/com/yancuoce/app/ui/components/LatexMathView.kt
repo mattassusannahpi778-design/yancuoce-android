@@ -2,6 +2,7 @@ package com.yancuoce.app.ui.components
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,6 +112,8 @@ fun LatexMathView(
             .wrapContentHeight(),
         factory = { context ->
             WebView(context).apply {
+                // Prevent Android 9 / Skia GLFunctorDrawable SIGSEGV inside Compose layers & sheets
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 setBackgroundColor(Color.TRANSPARENT)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
@@ -132,6 +135,12 @@ fun LatexMathView(
                     "utf-8",
                     null,
                 )
+            }
+        },
+        onRelease = { webView ->
+            runCatching {
+                webView.stopLoading()
+                webView.destroy()
             }
         },
     )

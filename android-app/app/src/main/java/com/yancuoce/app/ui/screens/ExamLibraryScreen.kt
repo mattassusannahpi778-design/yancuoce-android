@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -108,22 +109,19 @@ fun ExamLibraryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("真题演练库", style = MaterialTheme.typography.headlineMedium, color = palette.inkPrimary)
-                    Text(
-                        "刷真题时点击「认定好错题」即时触发 AI 精准三级归类",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkSecondary,
-                    )
-                }
+                Text(
+                    "选择试卷开始演练",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.inkSecondary,
+                )
                 OutlinedButton(
                     onClick = { showImportDialog = true },
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, palette.prussianCobalt),
+                    border = BorderStroke(1.dp, palette.hairline),
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = palette.prussianCobalt, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("导入真题", color = palette.prussianCobalt, style = MaterialTheme.typography.labelMedium)
+                    Text("导入真题", color = palette.inkPrimary, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -135,6 +133,18 @@ fun ExamLibraryScreen(
                         selected = subjectFilter == subj,
                         onClick = { subjectFilter = subj },
                         label = { Text(subj, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = palette.inkPrimary,
+                            selectedLabelColor = palette.paperElevated,
+                            containerColor = palette.paperElevated,
+                            labelColor = palette.inkSecondary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = subjectFilter == subj,
+                            borderColor = palette.hairline,
+                            selectedBorderColor = palette.inkPrimary,
+                        ),
                     )
                 }
             }

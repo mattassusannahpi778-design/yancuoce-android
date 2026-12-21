@@ -26,7 +26,19 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     display_name: Mapped[str] = mapped_column(String(64), default="")
     target_exam: Mapped[str] = mapped_column(String(64), default="考研数学二 + 408")
+    role: Mapped[str] = mapped_column(String(32), default="user")  # admin | user
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SystemConfig(Base):
+    """Admin-managed runtime configuration (e.g., Dual-Channel Cloud LLM APIs)."""
+
+    __tablename__ = "system_config"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value_json: Mapped[str] = mapped_column(Text, default="{}")
+    updated_by: Mapped[str] = mapped_column(String(64), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class TaxonomyNode(Base):
@@ -60,6 +72,7 @@ class Mistake(Base):
     stem_latex: Mapped[str] = mapped_column(Text)
     options_json: Mapped[str] = mapped_column(Text, default="[]")
     image_base64: Mapped[str | None] = mapped_column(Text, nullable=True)
+    diagram_base64: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_wrong_note: Mapped[str] = mapped_column(Text, default="")
     correct_answer_latex: Mapped[str] = mapped_column(Text, default="")
     ai_solution_latex: Mapped[str] = mapped_column(Text, default="")

@@ -190,3 +190,40 @@ def test_full_cloud_workflow(client: TestClient):
     ota = client.get("/api/v1/ota/latest")
     assert ota.status_code == 200
     assert "downloadUrls" in ota.json()
+
+    # 11. Role-Based Access Control: Regular user CANNOT modify cloud models (403)
+    forbidden = client.get("/api/v1/admin/llm-config", headers=headers)
+    assert forbidden.status_code == 403
+
+    # 12. Admin login + Dual-Channel LLM Hot-Swap (Channel 1 OCR + Channel 2 Analysis)
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"account": "admin", "password": "admin123456"},
+    )
+    assert admin_login.status_code == 200
+    assert admin_login.json()["user"]["role"] == "admin"
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    upd_cfg = client.put(
+        "/api/v1/admin/llm-config",
+        headers=admin_headers,
+        json={
+            "ocr_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "ocr_model": "qwen-vl-max-latest",
+            "analysis_base_url": "https://api.deepseek.com/v1",
+            "analysis_model": "deepseek-reasoner",
+        },
+    )
+    assert upd_cfg.status_code == 200
+    assert upd_cfg.json()["ocr_model"] == "qwen-vl-max-latest"
+    assert upd_cfg.json()["analysis_model"] == "deepseek-reasoner"
+
+    # 13. Channel 1 OCR & Diagram Extraction Endpoint
+    ocr_resp = client.post(
+        "/api/v1/ai/ocr-extract",
+        headers=headers,
+        json={"image_base64": "aGVsbG8=", "subject_hint": "考研数学"},
+    )
+    assert ocr_resp.status_code == 200
+    assert "$I = \\iint_D" in ocr_resp.json()["stem_latex"]
+    assert ocr_resp.json()["has_diagram"] is True
