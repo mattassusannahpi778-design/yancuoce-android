@@ -60,9 +60,36 @@ fun SilkyTwoTabDock(
     pageFraction: Float, // continuous 0f..1f from HorizontalPager
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    forceDarkGlass: Boolean = false,
 ) {
     val palette = LocalEditorialColors.current
     val haptic = LocalHapticFeedback.current
+
+    val surfaceBg by animateColorAsState(
+        targetValue = if (forceDarkGlass) Color(0xCC111723) else palette.paperElevated.copy(alpha = 0.96f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dock_bg",
+    )
+    val borderCol by animateColorAsState(
+        targetValue = if (forceDarkGlass) Color(0x30F4EFE6) else palette.hairline,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dock_border",
+    )
+    val pillBg by animateColorAsState(
+        targetValue = if (forceDarkGlass) Color(0xFFF3EFE8) else palette.inkPrimary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dock_pill",
+    )
+    val activeTextCol by animateColorAsState(
+        targetValue = if (forceDarkGlass) Color(0xFF0E131D) else palette.paperElevated,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dock_active_fg",
+    )
+    val inactiveTextCol by animateColorAsState(
+        targetValue = if (forceDarkGlass) Color(0xFFA8B3C5) else palette.inkSecondary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dock_inactive_fg",
+    )
 
     val smoothFraction by animateFloatAsState(
         targetValue = pageFraction.coerceIn(0f, 1f),
@@ -91,8 +118,8 @@ fun SilkyTwoTabDock(
                     spotColor = Color.Black.copy(alpha = 0.16f),
                 ),
             shape = CircleShape,
-            color = palette.paperElevated.copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, palette.hairline),
+            color = surfaceBg,
+            border = BorderStroke(1.dp, borderCol),
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -109,7 +136,7 @@ fun SilkyTwoTabDock(
                         .width(tabWidthDp)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(palette.inkPrimary),
+                        .background(pillBg),
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -117,8 +144,8 @@ fun SilkyTwoTabDock(
                         label = "反馈",
                         icon = Icons.Outlined.AutoGraph,
                         selected = selectedIndex == 0,
-                        activeContentColor = palette.paperElevated,
-                        inactiveContentColor = palette.inkSecondary,
+                        activeContentColor = activeTextCol,
+                        inactiveContentColor = inactiveTextCol,
                         onClick = {
                             if (selectedIndex != 0) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -131,8 +158,8 @@ fun SilkyTwoTabDock(
                         label = "功能",
                         icon = Icons.Outlined.GridView,
                         selected = selectedIndex == 1,
-                        activeContentColor = palette.paperElevated,
-                        inactiveContentColor = palette.inkSecondary,
+                        activeContentColor = activeTextCol,
+                        inactiveContentColor = inactiveTextCol,
                         onClick = {
                             if (selectedIndex != 1) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

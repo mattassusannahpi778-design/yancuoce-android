@@ -78,16 +78,20 @@ fun ProfileSettingsScreen(
     isFetchingOcrModels: Boolean,
     isFetchingAnalysisModels: Boolean,
     isAdminSaving: Boolean,
+    isPublishingAnnualReport: Boolean,
+    hasPublishedCurrentYearReport: Boolean,
     mistakeCount: Int,
     nodeCount: Int,
     isSyncing: Boolean,
     onRefreshAdminConfig: () -> Unit,
     onFetchModels: (String, String, String) -> Unit,
+    onAdminPublishAnnualReports: (Int, String?) -> Unit,
+    onPreviewAnnualReport: (Int) -> Unit,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String) -> Unit,
-    onChangePassword: (String, String, String?) -> Unit,
+    onChangePassword: (String, String, String?, String?) -> Unit,
     onLogout: () -> Unit,
     onSyncNow: () -> Unit,
     onSaveAdminDualLlm: (String, String, String, String, String, String, String, String) -> Unit,
@@ -248,6 +252,71 @@ fun ProfileSettingsScreen(
             }
         }
 
+        // 1.5 Admin-Only Annual Study Wrapped Report Publisher (uses Channel 2 Cloud Model)
+        if (settings.isAdmin) {
+            item {
+                var publishYear by remember { mutableStateOf(java.time.LocalDate.now().year) }
+                var targetUserFilter by remember { mutableStateOf("") }
+                SettingsCard(title = "年度学习报告签发台（仅管理员）") {
+                    Text(
+                        text = "由管理员决定何时调用通道二云端模型，基于全体用户永久留存的年度学习档案统一生成并签发年度总结报告（普通用户不可自行触发调用）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(2026, 2027, 2028).forEach { yr ->
+                            val selected = publishYear == yr
+                            OutlinedButton(
+                                onClick = { publishYear = yr },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = if (selected) {
+                                    ButtonDefaults.buttonColors(containerColor = palette.inkPrimary, contentColor = palette.paperElevated)
+                                } else {
+                                    ButtonDefaults.outlinedButtonColors()
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("${yr}年")
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = targetUserFilter,
+                        onValueChange = { targetUserFilter = it },
+                        label = { Text("指定用户名（留空 = 为全体用户统一签发）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onAdminPublishAnnualReports(publishYear, targetUserFilter.ifBlank { null }) },
+                            enabled = !isPublishingAnnualReport,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.inkPrimary),
+                            modifier = Modifier.weight(1.3f),
+                        ) {
+                            if (isPublishingAnnualReport) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = palette.paperElevated, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("通道二生成签发中…")
+                            } else {
+                                Text("签发 ${publishYear} 年度报告")
+                            }
+                        }
+                        if (hasPublishedCurrentYearReport) {
+                            OutlinedButton(
+                                onClick = { onPreviewAnnualReport(publishYear) },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(0.9f),
+                            ) {
+                                Text("预览我的报告")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 2. Cloud Account & Sync
         item {
             SettingsCard(title = "云端账号与同步") {
@@ -392,12 +461,19 @@ fun ProfileSettingsScreen(
     if (showChangePwdDialog) {
         var oldPwd by remember { mutableStateOf("") }
         var newPwd by remember { mutableStateOf("") }
+        var newUser by remember { mutableStateOf(settings.username) }
         var nick by remember { mutableStateOf(settings.displayName) }
         AlertDialog(
             onDismissRequest = { showChangePwdDialog = false },
-            title = { Text("修改账号密码与昵称") },
+            title = { Text("修改登录账号、昵称与密码") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newUser,
+                        onValueChange = { newUser = it },
+                        label = { Text("登录账号（用户名）") },
+                        singleLine = true,
+                    )
                     OutlinedTextField(
                         value = nick,
                         onValueChange = { nick = it },
@@ -407,14 +483,14 @@ fun ProfileSettingsScreen(
                     OutlinedTextField(
                         value = oldPwd,
                         onValueChange = { oldPwd = it },
-                        label = { Text("原密码") },
+                        label = { Text("原密码（必填）") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                     )
                     OutlinedTextField(
                         value = newPwd,
                         onValueChange = { newPwd = it },
-                        label = { Text("新密码（至少 6 位）") },
+                        label = { Text("新密码（留空则不修改密码）") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                     )
@@ -423,10 +499,10 @@ fun ProfileSettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onChangePassword(oldPwd, newPwd, nick)
+                        onChangePassword(oldPwd, newPwd, newUser, nick)
                         showChangePwdDialog = false
                     },
-                    enabled = oldPwd.length >= 6 && newPwd.length >= 6,
+                    enabled = oldPwd.length >= 6 && (newPwd.isEmpty() || newPwd.length >= 6) && newUser.isNotBlank(),
                 ) {
                     Text("确认修改")
                 }

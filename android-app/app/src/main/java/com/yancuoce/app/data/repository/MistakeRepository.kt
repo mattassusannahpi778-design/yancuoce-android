@@ -6,6 +6,7 @@ import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.data.local.ReviewLogEntity
 import com.yancuoce.app.data.local.SeedExamLibrary
+import com.yancuoce.app.data.local.StudyDailyStatEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.data.prefs.PreferencesStore
 import com.yancuoce.app.data.prefs.UserSettings
@@ -45,6 +46,7 @@ class MistakeRepository(
     val examsFlow: Flow<List<ExamPaperEntity>> = db.examDao().observeExams()
     val allExamQuestionsFlow: Flow<List<ExamQuestionEntity>> = db.examDao().observeAllQuestions()
     val reviewLogsFlow: Flow<List<ReviewLogEntity>> = db.reviewLogDao().observeRecentLogs()
+    val studyDailyStatsFlow: Flow<List<StudyDailyStatEntity>> = db.studyDailyStatDao().observeAllStats()
     val settingsFlow: Flow<UserSettings> = prefs.settingsFlow
 
     fun observeQuestionsForExam(examId: String): Flow<List<ExamQuestionEntity>> =
@@ -60,6 +62,59 @@ class MistakeRepository(
             db.examDao().upsertExams(SeedExamLibrary.exams)
             db.examDao().upsertQuestions(SeedExamLibrary.questions)
         }
+        migrateLegacyOnlineStatsIfNeeded()
+    }
+
+    private suspend fun migrateLegacyOnlineStatsIfNeeded() {
+        val raw = prefs.settingsFlow.first().onlineDailySecondsJson
+        if (raw.isBlank() || raw == "{}") return
+        runCatching {
+            val obj = org.json.JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val dateIso = keys.next()
+                val sec = obj.optInt(dateIso, 0)
+                if (sec <= 0) continue
+                val existing = db.studyDailyStatDao().getByDateOnce(dateIso)
+                if (existing == null || existing.totalSeconds < sec) {
+                    db.studyDailyStatDao().upsert(
+                        StudyDailyStatEntity(
+                            dateIso = dateIso,
+                            totalSeconds = maxOf(existing?.totalSeconds ?: 0, sec),
+                            hourlySecondsJson = existing?.hourlySecondsJson ?: "{}",
+                            sessionCount = maxOf(existing?.sessionCount ?: 0, 1),
+                            updatedAtEpochMs = System.currentTimeMillis(),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Permanently records real foreground online study seconds into Room `study_daily_stats`
+     * with both daily total and exact 24-hour slot breakdown.
+     */
+    suspend fun recordStudySeconds(
+        dateIso: String,
+        hourKey: String, // "00".."23"
+        deltaSec: Int,
+        incrementSession: Boolean = false,
+    ) {
+        if (deltaSec <= 0) return
+        val existing = db.studyDailyStatDao().getByDateOnce(dateIso)
+        val hourlyObj = runCatching {
+            org.json.JSONObject(existing?.hourlySecondsJson ?: "{}")
+        }.getOrDefault(org.json.JSONObject())
+        hourlyObj.put(hourKey, hourlyObj.optInt(hourKey, 0) + deltaSec)
+        val updated = StudyDailyStatEntity(
+            dateIso = dateIso,
+            totalSeconds = (existing?.totalSeconds ?: 0) + deltaSec,
+            hourlySecondsJson = hourlyObj.toString(),
+            sessionCount = (existing?.sessionCount ?: 0) + if (incrementSession) 1 else 0,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        db.studyDailyStatDao().upsert(updated)
     }
 
     /**
@@ -415,15 +470,40 @@ class MistakeRepository(
         if (!settings.isLoggedIn) {
             throw IllegalStateException("请先登录云端账号再执行多端同步")
         }
-        // 1. Push local changes
+        // 1. Push local changes (including strictly preserved multi-year study stats)
         val localNodes = db.taxonomyDao().getAllNodesOnce()
         val localMistakes = db.mistakeDao().getAllOnce()
-        val (pushedNodes, pushedMistakes) = api.pushSync(settings, localNodes, localMistakes)
+        val localStudyStats = db.studyDailyStatDao().getAllOnce()
+        val (pushedNodes, pushedMistakes) = api.pushSync(settings, localNodes, localMistakes, localStudyStats)
 
-        // 2. Pull cloud state
-        val (remoteNodes, remoteMistakes) = api.pullSync(settings)
-        if (remoteNodes.isNotEmpty()) db.taxonomyDao().upsertAll(remoteNodes)
-        if (remoteMistakes.isNotEmpty()) db.mistakeDao().upsertAll(remoteMistakes)
+        // 2. Pull cloud state and merge monotonically so zero study seconds are ever lost
+        val pulled = api.pullSync(settings)
+        if (pulled.nodes.isNotEmpty()) db.taxonomyDao().upsertAll(pulled.nodes)
+        if (pulled.mistakes.isNotEmpty()) db.mistakeDao().upsertAll(pulled.mistakes)
+        if (pulled.studyStats.isNotEmpty()) {
+            val localByDate = localStudyStats.associateBy { it.dateIso }
+            val mergedStats = pulled.studyStats.map { remote ->
+                val local = localByDate[remote.dateIso]
+                if (local == null) {
+                    remote
+                } else {
+                    val hLocal = runCatching { org.json.JSONObject(local.hourlySecondsJson) }.getOrDefault(org.json.JSONObject())
+                    val hRemote = runCatching { org.json.JSONObject(remote.hourlySecondsJson) }.getOrDefault(org.json.JSONObject())
+                    val keys = hRemote.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        hLocal.put(k, maxOf(hLocal.optInt(k, 0), hRemote.optInt(k, 0)))
+                    }
+                    local.copy(
+                        totalSeconds = maxOf(local.totalSeconds, remote.totalSeconds),
+                        hourlySecondsJson = hLocal.toString(),
+                        sessionCount = maxOf(local.sessionCount, remote.sessionCount),
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    )
+                }
+            }
+            db.studyDailyStatDao().upsertAll(mergedStats)
+        }
 
         // 3. Refresh latest exam papers from cloud
         runCatching {
@@ -435,6 +515,6 @@ class MistakeRepository(
         }
 
         prefs.updateLastSync(System.currentTimeMillis())
-        return "同步完成：上传 $pushedMistakes 道错题 / $pushedNodes 个考点，拉取最新 ${remoteMistakes.size} 道错题"
+        return "同步完成：上传 $pushedMistakes 道错题 / ${localStudyStats.size} 天学习档案，拉取最新 ${pulled.mistakes.size} 道错题"
     }
 }

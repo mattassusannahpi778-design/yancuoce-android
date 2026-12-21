@@ -104,3 +104,18 @@ data class ReviewLogEntity(
     val timeSpentSec: Int = 60,
     val reviewedAtEpochMs: Long = System.currentTimeMillis(),
 )
+
+/**
+ * Strictly preserved multi-year daily & hourly study telemetry.
+ * Never auto-pruned; powers annual totals, monthly curves/heatmaps, hourly distributions,
+ * cloud multi-device sync, encrypted backup, and Channel-2 AI Annual Study Wrapped Reports.
+ */
+@Serializable
+@Entity(tableName = "study_daily_stats")
+data class StudyDailyStatEntity(
+    @PrimaryKey val dateIso: String, // YYYY-MM-DD
+    val totalSeconds: Int = 0,
+    val hourlySecondsJson: String = "{}", // {"00": 0, ..., "23": 1200}
+    val sessionCount: Int = 0,
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+)

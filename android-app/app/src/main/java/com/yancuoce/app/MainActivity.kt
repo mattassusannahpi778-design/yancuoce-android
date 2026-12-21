@@ -19,8 +19,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,8 +38,9 @@ import androidx.navigation.compose.rememberNavController
 import com.yancuoce.app.system.OtaCheckResult
 import com.yancuoce.app.ui.components.CollectOutcomeSheet
 import com.yancuoce.app.ui.components.SilkyTwoTabDock
+import com.yancuoce.app.ui.screens.AnnualWrappedReportDialog
 import com.yancuoce.app.ui.screens.ComparePatternScreen
-import com.yancuoce.app.ui.screens.FeedbackPlaceholderScreen
+import com.yancuoce.app.ui.screens.DioramaFeedbackScreen
 import com.yancuoce.app.ui.screens.LoginGateScreen
 import com.yancuoce.app.ui.screens.MistakeDetailScreen
 import com.yancuoce.app.ui.screens.OtaUpdateDialog
@@ -86,6 +91,12 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     val taxonomyNodes by viewModel.taxonomyNodes.collectAsState()
     val exams by viewModel.exams.collectAsState()
     val allQuestions by viewModel.allExamQuestions.collectAsState()
+    val reviewLogs by viewModel.reviewLogs.collectAsState()
+    val studyDailyStats by viewModel.studyDailyStats.collectAsState()
+    val dioramaStats by viewModel.dioramaStats.collectAsState()
+    val publishedAnnualReports by viewModel.publishedAnnualReports.collectAsState()
+    val annualReport by viewModel.annualReport.collectAsState()
+    val isPublishingAnnualReport by viewModel.isPublishingAnnualReport.collectAsState()
     val isCollecting by viewModel.isCollecting.collectAsState()
     val isOcrBusy by viewModel.isOcrBusy.collectAsState()
     val latestOutcome by viewModel.latestOutcome.collectAsState()
@@ -103,8 +114,38 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     val isFetchingOcrModels by viewModel.isFetchingOcrModels.collectAsState()
     val isFetchingAnalysisModels by viewModel.isFetchingAnalysisModels.collectAsState()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppInForeground by remember { mutableStateOf(true) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isAppInForeground = true
+                Lifecycle.Event.ON_PAUSE -> {
+                    isAppInForeground = false
+                    viewModel.flushOnlineTime()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            viewModel.flushOnlineTime()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Automatic foreground online study time tracker (ticks once per second while active)
+    LaunchedEffect(isAppInForeground) {
+        while (isActive && isAppInForeground) {
+            delay(1000L)
+            viewModel.onForegroundSecondTick()
+        }
+    }
+
     LaunchedEffect(settings.isAdmin, settings.authToken) {
         viewModel.checkOtaUpdate(silentIfUpToDate = true)
+        viewModel.loadPublishedAnnualReports()
         if (settings.isAdmin) {
             viewModel.loadAdminLlmConfig()
         }
@@ -128,9 +169,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
         },
     ) { _ ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
+            modifier = Modifier.fillMaxSize(),
         ) {
             NavHost(navController = navController, startDestination = "main") {
                 composable("main") {
@@ -141,31 +180,59 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         HorizontalPager(
                             state = pagerState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = 76.dp),
+                            // Disable horizontal pager drag on Page 0 so 3D OrbitControls owns full 360° touch!
+                            userScrollEnabled = pagerState.currentPage != 0,
+                            modifier = Modifier.fillMaxSize(),
                         ) { page ->
                             when (page) {
-                                0 -> FeedbackPlaceholderScreen(settings = settings)
-                                else -> WorkspaceHubScreen(
+                                0 -> DioramaFeedbackScreen(
                                     settings = settings,
-                                    exams = exams,
-                                    allQuestions = allQuestions,
+                                    stats = dioramaStats,
+                                    liveSessionSecondsFlow = viewModel.liveSessionSeconds,
+                                    studyDailyStats = studyDailyStats,
                                     mistakes = mistakes,
-                                    taxonomyNodes = taxonomyNodes,
-                                    isCollecting = isCollecting,
-                                    isOcrBusy = isOcrBusy,
-                                    onToggleTheme = viewModel::toggleTheme,
-                                    onOpenSettings = { navController.navigate("settings") },
-                                    onCollectExamQuestion = viewModel::collectFromExamQuestion,
-                                    onImportMarkdown = viewModel::importExamMarkdown,
-                                    onRunOcr = viewModel::runOcrOnBitmap,
-                                    onCollectManualOrPhoto = viewModel::collectManualOrPhotoMistake,
+                                    reviewLogs = reviewLogs,
+                                    publishedAnnualReports = publishedAnnualReports,
+                                    annualReport = annualReport,
+                                    isPageActive = pagerState.currentPage == 0,
+                                    onSaveExamGoal = viewModel::saveExamGoal,
+                                    onCycleWeatherMode = viewModel::cycleDioramaWeatherMode,
+                                    onOpenPublishedReport = viewModel::openPublishedAnnualReport,
+                                    onDismissAnnualReport = viewModel::dismissAnnualReport,
+                                    onUnlockPipeEasterEgg = viewModel::unlockPipeEasterEgg,
+                                    onJumpToWorkspace = {
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(1)
+                                        }
+                                    },
                                     onOpenMistake = { id -> navController.navigate("mistake/$id") },
-                                    onOpenComparePattern = { nodeId -> navController.navigate("compare/$nodeId") },
-                                    onRenameNode = viewModel::renameTaxonomy,
-                                    onMergeNodes = viewModel::mergeTaxonomy,
                                 )
+                                else -> Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
+                                        .padding(bottom = 76.dp),
+                                ) {
+                                    WorkspaceHubScreen(
+                                        settings = settings,
+                                        exams = exams,
+                                        allQuestions = allQuestions,
+                                        mistakes = mistakes,
+                                        taxonomyNodes = taxonomyNodes,
+                                        isCollecting = isCollecting,
+                                        isOcrBusy = isOcrBusy,
+                                        onToggleTheme = viewModel::toggleTheme,
+                                        onOpenSettings = { navController.navigate("settings") },
+                                        onCollectExamQuestion = viewModel::collectFromExamQuestion,
+                                        onImportMarkdown = viewModel::importExamMarkdown,
+                                        onRunOcr = viewModel::runOcrOnBitmap,
+                                        onCollectManualOrPhoto = viewModel::collectManualOrPhotoMistake,
+                                        onOpenMistake = { id -> navController.navigate("mistake/$id") },
+                                        onOpenComparePattern = { nodeId -> navController.navigate("compare/$nodeId") },
+                                        onRenameNode = viewModel::renameTaxonomy,
+                                        onMergeNodes = viewModel::mergeTaxonomy,
+                                    )
+                                }
                             }
                         }
 
@@ -173,6 +240,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         SilkyTwoTabDock(
                             selectedIndex = pagerState.currentPage,
                             pageFraction = continuousFraction,
+                            forceDarkGlass = pagerState.currentPage == 0,
                             onSelect = { target ->
                                 coroutineScope.launch {
                                     pagerState.animateScrollToPage(target)
@@ -184,7 +252,8 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                 }
 
                 composable("settings") {
-                    ProfileSettingsScreen(
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        ProfileSettingsScreen(
                         settings = settings,
                         adminLlmConfig = adminLlmConfig,
                         ocrModels = ocrModels,
@@ -192,11 +261,15 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         isFetchingOcrModels = isFetchingOcrModels,
                         isFetchingAnalysisModels = isFetchingAnalysisModels,
                         isAdminSaving = isAdminSaving,
+                        isPublishingAnnualReport = isPublishingAnnualReport,
+                        hasPublishedCurrentYearReport = publishedAnnualReports.isNotEmpty(),
                         mistakeCount = mistakes.size,
                         nodeCount = taxonomyNodes.size,
                         isSyncing = isSyncing,
                         onRefreshAdminConfig = viewModel::loadAdminLlmConfig,
                         onFetchModels = { ch, url, key -> viewModel.fetchModelsForChannel(ch, url, key, silent = false) },
+                        onAdminPublishAnnualReports = viewModel::adminPublishAnnualReports,
+                        onPreviewAnnualReport = viewModel::openPublishedAnnualReport,
                         onBack = { navController.popBackStack() },
                         onToggleTheme = viewModel::toggleTheme,
                         onLogin = viewModel::loginCloud,
@@ -210,7 +283,8 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         onExportEncryptedBackup = viewModel::exportEncryptedVault,
                         onRestoreEncryptedBackup = viewModel::restoreLatestEncryptedVault,
                         onCheckOtaUpdate = { viewModel.checkOtaUpdate(silentIfUpToDate = false) },
-                    )
+                        )
+                    }
                 }
 
                 composable("mistake/{mistakeId}") { backStack ->
@@ -219,30 +293,34 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                     val sameCount = if (mistake != null) {
                         mistakes.count { it.taxonomyNodeId == mistake.taxonomyNodeId }
                     } else 1
-                    MistakeDetailScreen(
-                        mistake = mistake,
-                        samePatternCount = sameCount,
-                        diagnosis = diagnosisMap[id],
-                        variant = variantMap[id],
-                        isAiBusy = isAiDetailBusy,
-                        onBack = { navController.popBackStack() },
-                        onCompareSimilar = { nodeId -> navController.navigate("compare/$nodeId") },
-                        onRunDiagnosis = viewModel::triggerDeepDiagnosis,
-                        onGenerateVariant = viewModel::triggerVariantGeneration,
-                        onSubmitFsrs = viewModel::submitFsrsReview,
-                    )
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        MistakeDetailScreen(
+                            mistake = mistake,
+                            samePatternCount = sameCount,
+                            diagnosis = diagnosisMap[id],
+                            variant = variantMap[id],
+                            isAiBusy = isAiDetailBusy,
+                            onBack = { navController.popBackStack() },
+                            onCompareSimilar = { nodeId -> navController.navigate("compare/$nodeId") },
+                            onRunDiagnosis = viewModel::triggerDeepDiagnosis,
+                            onGenerateVariant = viewModel::triggerVariantGeneration,
+                            onSubmitFsrs = viewModel::submitFsrsReview,
+                        )
+                    }
                 }
 
                 composable("compare/{nodeId}") { backStack ->
                     val nodeId = backStack.arguments?.getString("nodeId").orEmpty()
                     val node = taxonomyNodes.firstOrNull { it.id == nodeId }
                     val cluster = mistakes.filter { it.taxonomyNodeId == nodeId }
-                    ComparePatternScreen(
-                        node = node,
-                        patternMistakes = cluster,
-                        onBack = { navController.popBackStack() },
-                        onOpenMistake = { id -> navController.navigate("mistake/$id") },
-                    )
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        ComparePatternScreen(
+                            node = node,
+                            patternMistakes = cluster,
+                            onBack = { navController.popBackStack() },
+                            onOpenMistake = { id -> navController.navigate("mistake/$id") },
+                        )
+                    }
                 }
             }
         }
@@ -254,6 +332,14 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
             onDismiss = viewModel::dismissOutcome,
             onOpenDetail = { id -> navController.navigate("mistake/$id") },
             onCompareSimilar = { nodeId -> navController.navigate("compare/$nodeId") },
+        )
+    }
+
+    annualReport?.let { report ->
+        AnnualWrappedReportDialog(
+            report = report,
+            targetSchool = dioramaStats.targetSchool,
+            onDismiss = viewModel::dismissAnnualReport,
         )
     }
 

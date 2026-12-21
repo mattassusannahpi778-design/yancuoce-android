@@ -73,6 +73,11 @@ data class UserSettings(
     val llmVisionModel: String = LlmProviderPreset.QWEN_VL.defaultVisionModel,
     val otaManifestUrl: String = BuildConfig.OTA_MANIFEST_URL,
     val lastSyncEpochMs: Long = 0L,
+    val examCategory: String = "考研", // 考研 | 高考 | 自定义
+    val targetSchool: String = "目标院校未设置", // 用户填写的目标大学/学校
+    val examTargetDate: String = "", // empty -> auto next upcoming 考研/高考 date; or user-set YYYY-MM-DD
+    val dioramaWeatherMode: String = "auto", // auto | storm | calm
+    val onlineDailySecondsJson: String = "{}", // {"2026-12-21": 420, ...} 自动统计的真实前台在线秒数
 ) {
     val isLoggedIn: Boolean get() = authToken.isNotBlank()
     val isAdmin: Boolean get() = userRole == "admin"
@@ -94,6 +99,11 @@ class PreferencesStore(private val context: Context) {
         val LLM_VISION_MODEL = stringPreferencesKey("llm_vision_model")
         val OTA_MANIFEST_URL = stringPreferencesKey("ota_manifest_url")
         val LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
+        val EXAM_CATEGORY = stringPreferencesKey("exam_category")
+        val TARGET_SCHOOL = stringPreferencesKey("target_school")
+        val EXAM_TARGET_DATE = stringPreferencesKey("exam_target_date")
+        val DIORAMA_WEATHER_MODE = stringPreferencesKey("diorama_weather_mode")
+        val ONLINE_DAILY_SECONDS_JSON = stringPreferencesKey("online_daily_seconds_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p: Preferences ->
@@ -128,6 +138,11 @@ class PreferencesStore(private val context: Context) {
             llmVisionModel = p[Keys.LLM_VISION_MODEL] ?: LlmProviderPreset.QWEN_VL.defaultVisionModel,
             otaManifestUrl = p[Keys.OTA_MANIFEST_URL] ?: BuildConfig.OTA_MANIFEST_URL,
             lastSyncEpochMs = p[Keys.LAST_SYNC_MS] ?: 0L,
+            examCategory = p[Keys.EXAM_CATEGORY] ?: "考研",
+            targetSchool = p[Keys.TARGET_SCHOOL] ?: "清华大学",
+            examTargetDate = p[Keys.EXAM_TARGET_DATE] ?: "",
+            dioramaWeatherMode = p[Keys.DIORAMA_WEATHER_MODE] ?: "auto",
+            onlineDailySecondsJson = p[Keys.ONLINE_DAILY_SECONDS_JSON] ?: "{}",
         )
     }
 
@@ -178,5 +193,40 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun updateLastSync(epochMs: Long) {
         context.dataStore.edit { it[Keys.LAST_SYNC_MS] = epochMs }
+    }
+
+    suspend fun saveExamGoal(category: String, targetSchool: String, targetDateIso: String) {
+        context.dataStore.edit {
+            it[Keys.EXAM_CATEGORY] = category.trim().ifBlank { "考研" }
+            it[Keys.TARGET_SCHOOL] = targetSchool.trim().ifBlank { "目标院校" }
+            it[Keys.EXAM_TARGET_DATE] = targetDateIso.trim()
+        }
+    }
+
+    suspend fun setDioramaWeatherMode(mode: String) {
+        context.dataStore.edit { it[Keys.DIORAMA_WEATHER_MODE] = mode }
+    }
+
+    suspend fun addOnlineSeconds(dateIso: String, deltaSec: Int) {
+        if (deltaSec <= 0) return
+        context.dataStore.edit { prefs ->
+            val raw = prefs[Keys.ONLINE_DAILY_SECONDS_JSON] ?: "{}"
+            val map = runCatching {
+                val obj = org.json.JSONObject(raw)
+                val out = linkedMapOf<String, Int>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    out[k] = obj.optInt(k, 0)
+                }
+                out
+            }.getOrDefault(linkedMapOf())
+            map[dateIso] = (map[dateIso] ?: 0) + deltaSec
+            // Strictly retain ALL multi-year history without pruning!
+            val nextJson = org.json.JSONObject().apply {
+                map.entries.sortedBy { it.key }.forEach { (k, v) -> put(k, v) }
+            }.toString()
+            prefs[Keys.ONLINE_DAILY_SECONDS_JSON] = nextJson
+        }
     }
 }

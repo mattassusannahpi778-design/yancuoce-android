@@ -743,3 +743,99 @@ async def generate_variant_problem(
         "target_pattern": specific_pattern or rule["specific_pattern"],
         "used_live_llm": False,
     }
+
+
+async def generate_annual_report(
+    summary: dict[str, Any],
+    override: DualLlmConfig,
+) -> dict[str, Any]:
+    """
+    Channel 2 (Analysis API):
+    Generates an editorial Bilibili / QQ Music Wrapped-style Annual Study Report
+    from the user's strictly preserved full-year study telemetry & mistake mastery archive.
+    """
+    year = int(summary.get("year") or 2026)
+    target_school = str(summary.get("target_school") or "理想院校")
+    exam_category = str(summary.get("exam_category") or "考研")
+    total_hours = round(float(summary.get("total_seconds", 0)) / 3600.0, 1)
+    active_days = int(summary.get("active_days") or 0)
+    longest_streak = int(summary.get("longest_streak") or 0)
+    late_night_hours = round(float(summary.get("late_night_seconds", 0)) / 3600.0, 1)
+    total_mistakes = int(summary.get("total_mistakes") or 0)
+    cleared_mistakes = int(summary.get("cleared_mistakes") or 0)
+
+    _, analysis_key, _, _ = override.effective_analysis()
+    if analysis_key:
+        try:
+            system_prompt = (
+                "你是「研错策 · 深夜加油站」的年度学习报告主笔（类似 B站 / QQ音乐年度报告的高质感叙事风格）。\n"
+                "请你基于用户这一整年严格留存的真实学习数据，写一份有温度、有洞察、绝不空洞鸡汤的年度学习回顾。\n"
+                "必须严格引用用户给出的真实数字（小时、天数、目标院校、最常挑灯的时段、攻克的错题考点），不能胡编数据。\n"
+                "严格输出 JSON 对象，不要输出任何额外文字：\n"
+                "{\n"
+                '  "year_keyword": "2-4字年度关键词（如：破晓夜行、静水深流、逐光者）",\n'
+                '  "persona_title": "专属年度人格称号（6-10字，如：深夜加油站守灯人）",\n'
+                '  "persona_badge": "一句话人设副标（12-22字）",\n'
+                '  "headline_summary": "年度开篇总述（50-90字，带真实核心数据）",\n'
+                '  "time_story": "关于这一年在线时长、月度节奏与深夜高光时段的真实叙事（70-120字）",\n'
+                '  "mistake_battle_story": "关于错题沉淀、同类复发警报与攻克硬骨头考点的复盘（70-120字）",\n'
+                '  "highlights": [\n'
+                '    {"title": "高光维度1", "metric": "真实数字", "note": "一句话点睛"},\n'
+                '    {"title": "高光维度2", "metric": "真实数字", "note": "一句话点睛"},\n'
+                '    {"title": "高光维度3", "metric": "真实数字", "note": "一句话点睛"}\n'
+                "  ],\n"
+                '  "letter_to_future": "写给奔赴目标院校的下一程冲刺寄语（60-100字，克制而有力量）"\n'
+                "}"
+            )
+            user_prompt = "以下是用户本年度严格留存的真实学习档案（JSON）：\n" + json.dumps(
+                summary, ensure_ascii=False, indent=2
+            )
+            raw = await _call_openai_chat(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                override,
+                use_vision=False,
+                temperature=0.65,
+            )
+            res = _extract_json_block(raw)
+            res["year"] = year
+            res["used_live_llm"] = True
+            return res
+        except Exception:
+            pass
+
+    # Calibrated high-craft offline fallback (still 100% grounded in the user's real numbers)
+    peak_hour = summary.get("peak_hour_label") or "21:00"
+    peak_month = summary.get("peak_month_label") or f"{year}-12"
+    top_chapters = summary.get("top_chapters") or []
+    top_ch_str = "、".join(top_chapters[:2]) if top_chapters else "核心高频难点"
+
+    return {
+        "year": year,
+        "year_keyword": "静水深流" if active_days >= 30 else "点亮微光",
+        "persona_title": "深夜加油站守灯人",
+        "persona_badge": f"在 {peak_hour} 最专注的 {exam_category} 逐光者",
+        "headline_summary": (
+            f"{year} 年，你在研错策深夜加油站真实点亮了 {active_days} 个日夜，累计专注 {total_hours} 小时，"
+            f"沉淀 {total_mistakes} 道高价值错题并稳固攻克 {cleared_mistakes} 道，向着「{target_school}」步步逼近。"
+        ),
+        "time_story": (
+            f"全年最长连续打卡 {longest_streak} 天，{peak_month} 是你火力最集中的月份；"
+            f"当雨夜降临，你在 22:00 之后的深夜时段累计投入 {late_night_hours} 小时，每一分钟都被完整铭刻。"
+        ),
+        "mistake_battle_story": (
+            f"在错题图谱中，你围绕「{top_ch_str}」展开了最密集的攻坚战。"
+            "比起盲目刷题，你把每一次踩坑都沉淀成了可复用的避坑护城河。"
+        ),
+        "highlights": [
+            {"title": "全年真实在线", "metric": f"{total_hours} 小时", "note": f"覆盖 {active_days} 个真实学习日"},
+            {"title": "黄金专注时段", "metric": peak_hour, "note": f"深夜陪伴累计 {late_night_hours} 小时"},
+            {"title": "错题攻坚战果", "metric": f"{cleared_mistakes}/{total_mistakes} 题", "note": f"重点突破 {top_ch_str}"},
+        ],
+        "letter_to_future": (
+            f"暴雨终会放晴，霓虹永远为你亮着。愿你带着这一年留存的每一份踏实积累，从容走进考场，奔赴「{target_school}」。"
+        ),
+        "used_live_llm": False,
+    }

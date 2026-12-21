@@ -141,6 +141,33 @@ class ReviewLog(Base):
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class StudyDailyStat(Base):
+    """Strictly preserved multi-year daily & hourly study archive for monthly analytics and AI Annual Reports."""
+
+    __tablename__ = "study_daily_stats"
+
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)  # f"{user_id}:{date_iso}"
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    date_iso: Mapped[str] = mapped_column(String(16), index=True)  # YYYY-MM-DD
+    total_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    hourly_seconds_json: Mapped[str] = mapped_column(Text, default="{}")
+    session_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AnnualReportRecord(Base):
+    """Admin-published Annual Study Wrapped Report per user & year (users read-only, admin controls generation)."""
+
+    __tablename__ = "annual_reports"
+
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)  # f"{user_id}:{year}"
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    year: Mapped[int] = mapped_column(Integer, index=True)
+    report_json: Mapped[str] = mapped_column(Text, default="{}")
+    published_by: Mapped[str] = mapped_column(String(64), default="admin")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 def build_engine(db_path: str | None = None):
     target = Path(db_path or settings.db_path)
     target.parent.mkdir(parents=True, exist_ok=True)

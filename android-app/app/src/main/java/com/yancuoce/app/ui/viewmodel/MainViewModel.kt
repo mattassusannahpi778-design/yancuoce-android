@@ -12,6 +12,7 @@ import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.data.local.ReviewLogEntity
+import com.yancuoce.app.data.local.StudyDailyStatEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.data.prefs.LlmProviderPreset
 import com.yancuoce.app.data.prefs.ThemeMode
@@ -21,6 +22,8 @@ import com.yancuoce.app.domain.DiagnosisDraft
 import com.yancuoce.app.domain.FsrsEngine
 import com.yancuoce.app.domain.VariantProblemDraft
 import com.yancuoce.app.network.AdminDualLlmConfig
+import com.yancuoce.app.network.AnnualReportHighlight
+import com.yancuoce.app.network.AnnualReportResult
 import com.yancuoce.app.system.EncryptedBackupManager
 import com.yancuoce.app.system.OtaCheckResult
 import com.yancuoce.app.system.OtaDownloadState
@@ -32,12 +35,51 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class AchievementItem(
+    val id: String,
+    val title: String,
+    val description: String,
+    val unlocked: Boolean,
+    val progressLabel: String,
+)
+
+data class DioramaStats(
+    val examCategory: String = "考研",
+    val examShortTag: String = "27考研",
+    val targetSchool: String = "清华大学",
+    val examTargetDate: String = "2027-12-20",
+    val daysRemaining: Int = 364,
+    val streakDays: Int = 0,
+    val sessionSeconds: Int = 0,
+    val todayOnlineSeconds: Int = 0,
+    val todayMinutes: Int = 0,
+    val weekMinutes: Int = 0,
+    val totalOnlineMinutes: Int = 0,
+    val todayReviews: Int = 0,
+    val totalMistakes: Int = 0,
+    val dueCount: Int = 0,
+    val recurringCount: Int = 0,
+    val clearedCount: Int = 0,
+    val weatherMode: String = "auto",
+    val dailyHistory: List<Pair<String, Int>> = emptyList(),
+    val achievements: List<AchievementItem> = emptyList(),
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as YanCuoCeApp
@@ -73,6 +115,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         emptyList(),
+    )
+    val studyDailyStats: StateFlow<List<StudyDailyStatEntity>> = repo.studyDailyStatsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList(),
+    )
+
+    private val _pipeEasterEggUnlocked = MutableStateFlow(false)
+    // Isolated 1-second session clock so YanCuoCeRoot & 3D Diorama NEVER recompose every second!
+    private val _liveSessionSeconds = MutableStateFlow(0)
+    val liveSessionSeconds = _liveSessionSeconds.asStateFlow()
+    private var unflushedSeconds = 0
+    private var sessionCountedForToday = false
+
+    private val _publishedAnnualReports = MutableStateFlow<Map<Int, AnnualReportResult>>(emptyMap())
+    val publishedAnnualReports = _publishedAnnualReports.asStateFlow()
+
+    private val _activeAnnualReport = MutableStateFlow<AnnualReportResult?>(null)
+    val annualReport = _activeAnnualReport.asStateFlow()
+
+    private val _isPublishingAnnualReport = MutableStateFlow(false)
+    val isPublishingAnnualReport = _isPublishingAnnualReport.asStateFlow()
+
+    val dioramaStats: StateFlow<DioramaStats> = combine(
+        settings,
+        mistakes,
+        reviewLogs,
+        studyDailyStats,
+        _pipeEasterEggUnlocked,
+    ) { s, mList, logs, dailyList, pipeUnlocked ->
+        computeDioramaStats(s, mList, logs, dailyList, pipeUnlocked)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        DioramaStats(),
     )
 
     private val _isCollecting = MutableStateFlow(false)
@@ -150,6 +227,255 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (settings.value.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
             repo.prefs.setThemeMode(next)
         }
+    }
+
+    fun saveExamGoal(category: String, targetSchool: String, targetDateIso: String) {
+        val parsed = runCatching { LocalDate.parse(targetDateIso.trim()) }.getOrNull()
+        if (parsed == null) {
+            _toastMessage.value = "日期格式不正确，请使用 YYYY-MM-DD（如 2027-12-20）"
+            return
+        }
+        viewModelScope.launch {
+            repo.prefs.saveExamGoal(category, targetSchool, parsed.toString())
+            _toastMessage.value = "目标院校与考试倒计时已更新，灯箱已同步点亮"
+        }
+    }
+
+    fun cycleDioramaWeatherMode() {
+        viewModelScope.launch {
+            val next = when (settings.value.dioramaWeatherMode) {
+                "auto" -> "storm"
+                "storm" -> "calm"
+                else -> "auto"
+            }
+            repo.prefs.setDioramaWeatherMode(next)
+            val label = when (next) {
+                "storm" -> "暴雨夜模式"
+                "calm" -> "雨后静夜模式"
+                else -> "跟随今日在线学习进度"
+            }
+            _toastMessage.value = "天气已切换：$label"
+        }
+    }
+
+    /**
+     * Called once per second while MainActivity is in foreground (ON_RESUME).
+     * Isolated from DioramaStats so UI never recomposes every second; flushes to Room every 15s & on pause.
+     */
+    fun onForegroundSecondTick() {
+        _liveSessionSeconds.value += 1
+        unflushedSeconds += 1
+        if (unflushedSeconds >= 15) {
+            flushOnlineTime()
+        }
+    }
+
+    fun flushOnlineTime() {
+        val delta = unflushedSeconds
+        if (delta <= 0) return
+        unflushedSeconds = 0
+        val zone = ZoneId.systemDefault()
+        val todayIso = LocalDate.now(zone).toString()
+        val hourKey = LocalTime.now(zone).hour.toString().padStart(2, '0')
+        val incSession = !sessionCountedForToday
+        sessionCountedForToday = true
+        viewModelScope.launch {
+            repo.recordStudySeconds(todayIso, hourKey, delta, incrementSession = incSession)
+        }
+    }
+
+    fun loadPublishedAnnualReports() {
+        viewModelScope.launch {
+            val s = settings.value
+            if (!s.isLoggedIn) return@launch
+            runCatching { repo.api.fetchPublishedAnnualReports(s) }
+                .onSuccess { list ->
+                    _publishedAnnualReports.value = list.associateBy { it.year }
+                }
+        }
+    }
+
+    fun openPublishedAnnualReport(year: Int) {
+        val report = _publishedAnnualReports.value[year]
+        if (report != null) {
+            _activeAnnualReport.value = report
+        } else {
+            _toastMessage.value = "${year} 年度学习报告尚未由管理员签发，全年数据正在永久严格留存"
+        }
+    }
+
+    fun dismissAnnualReport() {
+        _activeAnnualReport.value = null
+    }
+
+    /**
+     * Admin-only trigger: synchronizes latest study archive and invokes Channel 2 cloud LLM
+     * to generate & publish personalized Annual Study Wrapped Reports for users.
+     */
+    fun adminPublishAnnualReports(year: Int, targetUsername: String? = null) {
+        if (!settings.value.isAdmin) {
+            _toastMessage.value = "仅管理员有权签发年度学习总结报告"
+            return
+        }
+        viewModelScope.launch {
+            flushOnlineTime()
+            _isPublishingAnnualReport.value = true
+            try {
+                // Ensure admin's own latest study archive is pushed before generation
+                runCatching { repo.syncWithCloud() }
+                val msg = repo.api.adminPublishAnnualReports(settings.value, year, targetUsername)
+                loadPublishedAnnualReports()
+                _toastMessage.value = msg
+            } catch (e: Exception) {
+                _toastMessage.value = "签发年度报告失败：${e.message}"
+            } finally {
+                _isPublishingAnnualReport.value = false
+            }
+        }
+    }
+
+    fun unlockPipeEasterEgg() {
+        _pipeEasterEggUnlocked.value = true
+    }
+
+    private fun computeDioramaStats(
+        s: UserSettings,
+        mList: List<MistakeEntity>,
+        logs: List<ReviewLogEntity>,
+        dailyList: List<StudyDailyStatEntity>,
+        pipeUnlocked: Boolean,
+    ): DioramaStats {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val todayIso = today.toString()
+        val nowMs = System.currentTimeMillis()
+        val targetDate = (
+            if (s.examTargetDate.isNotBlank()) {
+                runCatching { LocalDate.parse(s.examTargetDate) }.getOrNull()
+            } else {
+                null
+            }
+        ) ?: if (s.examCategory == "高考") {
+            LocalDate.of(today.year, 6, 7).let { if (!it.isAfter(today)) it.plusYears(1) else it }
+        } else {
+            LocalDate.of(today.year, 12, 20).let { if (!it.isAfter(today)) it.plusYears(1) else it }
+        }
+        val daysRemaining = ChronoUnit.DAYS.between(today, targetDate).toInt()
+        val yearTwoDigits = (targetDate.year % 100).toString().padStart(2, '0')
+        val shortTag = when (s.examCategory) {
+            "考研" -> "${yearTwoDigits}考研"
+            "高考" -> "${yearTwoDigits}高考"
+            else -> s.targetSchool.take(4).ifBlank { "目标冲刺" }
+        }
+
+        // Permanent Room study_daily_stats
+        val dailyMap = linkedMapOf<String, Int>()
+        dailyList.forEach { dailyMap[it.dateIso] = it.totalSeconds }
+
+        // Filter out any legacy manual focus_session logs — ONLY real FSRS review records count as reviews
+        val realReviews = logs.filter { it.mistakeId != "focus_session" }
+
+        // Active dates: days with >= 60s real online study, OR a real FSRS review, OR a collected mistake
+        val activeDates = buildSet {
+            dailyMap.forEach { (k, sec) ->
+                if (sec >= 60) runCatching { LocalDate.parse(k) }.getOrNull()?.let { add(it) }
+            }
+            realReviews.forEach { add(Instant.ofEpochMilli(it.reviewedAtEpochMs).atZone(zone).toLocalDate()) }
+            mList.forEach { add(Instant.ofEpochMilli(it.createdAtEpochMs).atZone(zone).toLocalDate()) }
+        }
+        var streak = 0
+        var cursor = if (activeDates.contains(today)) today else today.minusDays(1)
+        while (activeDates.contains(cursor)) {
+            streak++
+            cursor = cursor.minusDays(1)
+        }
+
+        val todayOnlineSec = dailyMap[todayIso] ?: 0
+        val todayMinutes = todayOnlineSec / 60
+        val dailyHistory = (0..6).map { offset ->
+            val d = today.minusDays(offset.toLong())
+            val sec = dailyMap[d.toString()] ?: 0
+            d.toString().substring(5) to (sec / 60)
+        }
+        val weekSec = (0..6).sumOf { offset ->
+            dailyMap[today.minusDays(offset.toLong()).toString()] ?: 0
+        }
+        val weekMinutes = weekSec / 60
+        val totalOnlineMinutes = dailyMap.values.sum() / 60
+        val todayReviews = realReviews.count {
+            Instant.ofEpochMilli(it.reviewedAtEpochMs).atZone(zone).toLocalDate() == today
+        }
+
+        val dueCount = mList.count { it.nextReviewAtEpochMs <= nowMs }
+        val recurringCount = mList.count { it.isRecurringFlag }
+        val clearedCount = mList.count { it.fsrsReps >= 2 && !it.isRecurringFlag }
+
+        val achievements = listOf(
+            AchievementItem(
+                id = "first_mistake",
+                title = "点亮第一盏灯",
+                description = "收藏并完成首次 AI 三级错题归类",
+                unlocked = mList.isNotEmpty(),
+                progressLabel = "${mList.size.coerceAtMost(1)}/1",
+            ),
+            AchievementItem(
+                id = "daily_clear",
+                title = "深夜清零",
+                description = "今日有真实复习记录且待复习队列全部清零",
+                unlocked = todayReviews > 0 && dueCount == 0,
+                progressLabel = if (dueCount == 0 && todayReviews > 0) "已达成" else "待复习 $dueCount 题",
+            ),
+            AchievementItem(
+                id = "focus_30",
+                title = "加油站常客",
+                description = "单日 App 真实在线学习时长达到 30 分钟",
+                unlocked = todayMinutes >= 30,
+                progressLabel = "${todayMinutes.coerceAtMost(30)}/30 分钟",
+            ),
+            AchievementItem(
+                id = "streak_7",
+                title = "七夜连胜",
+                description = "连续 7 天保持在线学习或错题复习",
+                unlocked = streak >= 7,
+                progressLabel = "${streak.coerceAtMost(7)}/7 天",
+            ),
+            AchievementItem(
+                id = "mistake_10",
+                title = "错题猎手",
+                description = "累计精准沉淀 10 道高价值错题",
+                unlocked = mList.size >= 10,
+                progressLabel = "${mList.size.coerceAtMost(10)}/10 题",
+            ),
+            AchievementItem(
+                id = "pipe_inspector",
+                title = "地下管网巡检员",
+                description = "隐藏彩蛋：发现并点击了底座地下的红色阀门",
+                unlocked = pipeUnlocked,
+                progressLabel = if (pipeUnlocked) "已解锁" else "探索剖面",
+            ),
+        )
+
+        return DioramaStats(
+            examCategory = s.examCategory,
+            examShortTag = shortTag,
+            targetSchool = s.targetSchool,
+            examTargetDate = targetDate.toString(),
+            daysRemaining = daysRemaining,
+            streakDays = streak,
+            sessionSeconds = 0,
+            todayOnlineSeconds = todayOnlineSec,
+            todayMinutes = todayMinutes,
+            weekMinutes = weekMinutes,
+            totalOnlineMinutes = totalOnlineMinutes,
+            todayReviews = todayReviews,
+            totalMistakes = mList.size,
+            dueCount = dueCount,
+            recurringCount = recurringCount,
+            clearedCount = clearedCount,
+            weatherMode = s.dioramaWeatherMode,
+            dailyHistory = dailyHistory,
+            achievements = achievements,
+        )
     }
 
     fun collectFromExamQuestion(question: ExamQuestionEntity, exam: ExamPaperEntity, userNote: String) {
@@ -458,13 +784,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun changePassword(oldPassword: String, newPassword: String, displayName: String? = null) {
+    fun changePassword(
+        oldPassword: String,
+        newPassword: String,
+        newUsername: String? = null,
+        displayName: String? = null,
+    ) {
         viewModelScope.launch {
             try {
-                val msg = repo.api.changePassword(settings.value, oldPassword, newPassword, displayName)
-                _toastMessage.value = msg
+                val s = settings.value
+                val (freshToken, updatedUser, updatedNick) = repo.api.changePassword(
+                    settings = s,
+                    oldPassword = oldPassword,
+                    newPassword = newPassword,
+                    newUsername = newUsername,
+                    displayName = displayName,
+                )
+                // Immediately persist updated username/displayName/token locally so UI updates right away!
+                repo.prefs.saveAuth(
+                    token = freshToken,
+                    username = updatedUser,
+                    displayName = updatedNick,
+                    targetExam = s.targetExam,
+                    role = s.userRole,
+                )
+                _toastMessage.value = "账号资料已生效：$updatedNick (@$updatedUser)"
             } catch (e: Exception) {
-                _toastMessage.value = "修改密码失败：${e.message}"
+                _toastMessage.value = "修改账号密码失败：${e.message}"
             }
         }
     }

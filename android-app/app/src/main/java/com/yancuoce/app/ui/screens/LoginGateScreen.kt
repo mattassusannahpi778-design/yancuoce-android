@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,9 +56,9 @@ fun LoginGateScreen(
 ) {
     val palette = LocalEditorialColors.current
     var isRegisterMode by remember { mutableStateOf(false) }
-    var account by remember { mutableStateOf("admin") }
+    var account by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("admin123456") }
+    var password by remember { mutableStateOf("") }
     var targetExam by remember { mutableStateOf("考研数学二 + 408") }
     var cloudUrl by remember(defaultCloudUrl) { mutableStateOf(defaultCloudUrl) }
     var showServerField by remember { mutableStateOf(false) }
@@ -73,12 +72,6 @@ fun LoginGateScreen(
             .padding(horizontal = 24.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            text = "KAOYAN MISTAKE INTELLIGENCE",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.prussianCobalt,
-        )
-        Spacer(Modifier.height(6.dp))
         Text(
             text = "研错策",
             style = MaterialTheme.typography.displaySmall,
@@ -124,7 +117,7 @@ fun LoginGateScreen(
                 OutlinedTextField(
                     value = account,
                     onValueChange = { account = it },
-                    label = { Text(if (isRegisterMode) "用户名" else "用户名或邮箱") },
+                    label = { Text(if (isRegisterMode) "用户名" else "账号 / 昵称 / 邮箱") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -202,23 +195,9 @@ fun LoginGateScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Outlined.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = palette.inkMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "管理员：admin / admin123456",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.inkMuted,
-                        )
-                    }
                     TextButton(onClick = { showServerField = !showServerField }) {
                         Text(
                             text = if (showServerField) "隐藏服务器" else "服务器设置",

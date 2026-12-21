@@ -31,16 +31,19 @@ from .ai_engine import (
     classify_mistake,
     diagnose_mistake,
     extract_question_from_image,
+    generate_annual_report,
     generate_variant_problem,
     list_available_models,
 )
 from .auth import create_access_token, get_current_user, hash_password, require_admin, verify_password
 from .config import settings
 from .database import (
+    AnnualReportRecord,
     ExamPaper,
     ExamQuestion,
     Mistake,
     ReviewLog,
+    StudyDailyStat,
     SystemConfig,
     TaxonomyNode,
     User,
@@ -137,7 +140,8 @@ class LoginRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     old_password: str = Field(min_length=6, max_length=128)
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(default="", max_length=128)
+    new_username: str | None = None
     display_name: str | None = None
 
 
@@ -232,6 +236,12 @@ class AdminFetchModelsRequest(BaseModel):
 class SyncPushRequest(BaseModel):
     taxonomy_nodes: list[dict[str, Any]] = Field(default_factory=list)
     mistakes: list[dict[str, Any]] = Field(default_factory=list)
+    study_daily_stats: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AdminPublishAnnualReportsRequest(BaseModel):
+    year: int = 2026
+    target_username: str | None = None  # None -> generate & publish for ALL users!
 
 
 async def _resolve_dual_llm_config(db: AsyncSession = Depends(get_db)) -> DualLlmConfig:
@@ -353,9 +363,11 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
 async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     account = req.account.strip()
     result = await db.execute(
-        select(User).where((User.username == account) | (User.email == account.lower()))
+        select(User).where(
+            (User.username == account) | (User.email == account.lower()) | (User.display_name == account)
+        )
     )
-    user = result.scalar_one_or_none()
+    user = result.scalars().first()
     if user is None or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="账号或密码错误")
 
@@ -394,11 +406,29 @@ async def change_password(
 ):
     if not verify_password(req.old_password, user.password_hash):
         raise HTTPException(status_code=400, detail="原密码不正确")
-    user.password_hash = hash_password(req.new_password)
+    if req.new_password and req.new_password.strip():
+        if len(req.new_password) < 6:
+            raise HTTPException(status_code=400, detail="新密码至少 6 位")
+        user.password_hash = hash_password(req.new_password)
+    if req.new_username is not None and req.new_username.strip():
+        candidate = req.new_username.strip()
+        if candidate != user.username:
+            conflict = (
+                await db.execute(select(User).where(User.username == candidate, User.id != user.id))
+            ).scalar_one_or_none()
+            if conflict is not None:
+                raise HTTPException(status_code=409, detail="该登录账号已被占用")
+            user.username = candidate
     if req.display_name is not None and req.display_name.strip():
         user.display_name = req.display_name.strip()
     await db.commit()
-    return {"status": "password_updated", "username": user.username, "display_name": user.display_name}
+    fresh_token = create_access_token(user.id, user.username)
+    return {
+        "status": "account_updated",
+        "access_token": fresh_token,
+        "username": user.username,
+        "display_name": user.display_name,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1037,11 +1067,52 @@ async def sync_push(
             existing.updated_at = now
         upserted_mistakes += 1
 
+    upserted_study_days = 0
+    for item in req.study_daily_stats:
+        date_iso = str(item.get("date_iso") or "").strip()
+        if not date_iso:
+            continue
+        sid = f"{user.id}:{date_iso}"
+        incoming_sec = int(item.get("total_seconds", 0))
+        incoming_sess = int(item.get("session_count", 0))
+        incoming_hourly_raw = item.get("hourly_seconds_json", "{}")
+        existing = (
+            await db.execute(select(StudyDailyStat).where(StudyDailyStat.id == sid))
+        ).scalar_one_or_none()
+        if existing is None:
+            db.add(
+                StudyDailyStat(
+                    id=sid,
+                    user_id=user.id,
+                    date_iso=date_iso,
+                    total_seconds=incoming_sec,
+                    hourly_seconds_json=incoming_hourly_raw if isinstance(incoming_hourly_raw, str) else json.dumps(incoming_hourly_raw),
+                    session_count=incoming_sess,
+                    updated_at=now,
+                )
+            )
+        else:
+            # Strictly monotonic merge: never lose a second of real study time across devices
+            existing.total_seconds = max(existing.total_seconds, incoming_sec)
+            existing.session_count = max(existing.session_count, incoming_sess)
+            try:
+                old_h = json.loads(existing.hourly_seconds_json or "{}")
+                new_h = json.loads(incoming_hourly_raw) if isinstance(incoming_hourly_raw, str) else dict(incoming_hourly_raw or {})
+                merged_h = dict(old_h)
+                for hk, hv in new_h.items():
+                    merged_h[str(hk)] = max(int(merged_h.get(str(hk), 0)), int(hv))
+                existing.hourly_seconds_json = json.dumps(merged_h)
+            except Exception:
+                pass
+            existing.updated_at = now
+        upserted_study_days += 1
+
     await db.commit()
     return {
         "server_time": _iso(now),
         "upserted_nodes": upserted_nodes,
         "upserted_mistakes": upserted_mistakes,
+        "upserted_study_days": upserted_study_days,
     }
 
 
@@ -1060,16 +1131,176 @@ async def sync_pull(
 
     node_stmt = select(TaxonomyNode).where(TaxonomyNode.user_id == user.id)
     mis_stmt = select(Mistake).where(Mistake.user_id == user.id)
+    stat_stmt = select(StudyDailyStat).where(StudyDailyStat.user_id == user.id)
     if since_dt is not None:
         node_stmt = node_stmt.where(TaxonomyNode.updated_at >= since_dt)
         mis_stmt = mis_stmt.where(Mistake.updated_at >= since_dt)
+        stat_stmt = stat_stmt.where(StudyDailyStat.updated_at >= since_dt)
 
     nodes = (await db.execute(node_stmt)).scalars().all()
     mistakes = (await db.execute(mis_stmt)).scalars().all()
+    study_stats = (await db.execute(stat_stmt)).scalars().all()
     return {
         "server_time": _iso(utcnow()),
         "taxonomy_nodes": [_serialize_taxonomy(n) for n in nodes],
         "mistakes": [_serialize_mistake(m) for m in mistakes],
+        "study_daily_stats": [
+            {
+                "date_iso": s.date_iso,
+                "total_seconds": s.total_seconds,
+                "hourly_seconds_json": s.hourly_seconds_json,
+                "session_count": s.session_count,
+                "updated_at": _iso(s.updated_at),
+            }
+            for s in study_stats
+        ],
+    }
+
+
+@app.get("/api/v1/annual-reports")
+async def list_my_published_annual_reports(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read-only endpoint for users: returns ONLY annual reports published by the Admin."""
+    rows = (
+        await db.execute(
+            select(AnnualReportRecord)
+            .where(AnnualReportRecord.user_id == user.id)
+            .order_by(desc(AnnualReportRecord.year))
+        )
+    ).scalars().all()
+    items = []
+    for r in rows:
+        try:
+            data = json.loads(r.report_json or "{}")
+        except Exception:
+            data = {}
+        data["year"] = r.year
+        data["published_at"] = _iso(r.created_at)
+        items.append(data)
+    return {"reports": items}
+
+
+@app.post("/api/v1/admin/annual-reports/publish")
+async def admin_publish_annual_reports(
+    req: AdminPublishAnnualReportsRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Admin-only trigger: uses Channel 2 Analysis LLM to generate & publish personalized
+    Annual Study Wrapped Reports from each user's strictly preserved cloud archive.
+    Regular users CANNOT trigger LLM generation directly.
+    """
+    cfg = await load_dual_llm_config(db)
+    year = int(req.year)
+
+    user_stmt = select(User)
+    if req.target_username and req.target_username.strip():
+        user_stmt = user_stmt.where(User.username == req.target_username.strip())
+    target_users = (await db.execute(user_stmt)).scalars().all()
+    if not target_users:
+        raise HTTPException(status_code=404, detail="未找到目标用户")
+
+    published_count = 0
+    live_llm_count = 0
+    for u in target_users:
+        stats = (
+            await db.execute(
+                select(StudyDailyStat).where(
+                    StudyDailyStat.user_id == u.id,
+                    StudyDailyStat.date_iso.like(f"{year}-%"),
+                )
+            )
+        ).scalars().all()
+        user_mistakes = (
+            await db.execute(
+                select(Mistake).where(Mistake.user_id == u.id, Mistake.deleted == False)  # noqa: E712
+            )
+        ).scalars().all()
+        user_reviews = (
+            await db.execute(select(ReviewLog).where(ReviewLog.user_id == u.id))
+        ).scalars().all()
+
+        total_sec = sum(s.total_seconds for s in stats)
+        active_days = sum(1 for s in stats if s.total_seconds >= 60)
+        avg_daily_sec = total_sec // active_days if active_days > 0 else 0
+        monthly_min: dict[str, int] = {}
+        for m in range(1, 13):
+            mk = f"{m:02d}"
+            monthly_min[mk] = sum(s.total_seconds for s in stats if s.date_iso.startswith(f"{year}-{mk}-")) // 60
+        peak_month_k = max(monthly_min, key=lambda k: monthly_min[k]) if monthly_min else "12"
+
+        hourly_sec = [0] * 24
+        for s in stats:
+            try:
+                h_obj = json.loads(s.hourly_seconds_json or "{}")
+                for h in range(24):
+                    hourly_sec[h] += int(h_obj.get(f"{h:02d}", 0))
+            except Exception:
+                pass
+        peak_hour = max(range(24), key=lambda h: hourly_sec[h]) if any(hourly_sec) else 21
+        late_night_sec = sum(hourly_sec[h] for h in (22, 23, 0, 1, 2, 3, 4))
+
+        # Top chapters
+        ch_counts: dict[str, int] = {}
+        for m in user_mistakes:
+            ch_counts[m.chapter] = ch_counts.get(m.chapter, 0) + 1
+        top_chapters = [
+            f"{k}（{v}题）" for k, v in sorted(ch_counts.items(), key=lambda kv: kv[1], reverse=True)[:5]
+        ]
+
+        summary_payload = {
+            "year": year,
+            "display_name": u.display_name or u.username,
+            "exam_category": "考研",
+            "target_school": u.target_exam or "理想院校",
+            "total_seconds": total_sec,
+            "active_days": active_days,
+            "avg_daily_seconds": avg_daily_sec,
+            "longest_streak": active_days,
+            "late_night_seconds": late_night_sec,
+            "peak_hour_label": f"{peak_hour:02d}:00",
+            "peak_month_label": f"{year}-{peak_month_k}",
+            "monthly_minutes": monthly_min,
+            "total_mistakes": len(user_mistakes),
+            "cleared_mistakes": sum(1 for m in user_mistakes if m.fsrs_reps >= 2 and not m.is_recurring_flag),
+            "total_reviews": len(user_reviews),
+            "top_chapters": top_chapters,
+        }
+        report = await generate_annual_report(summary_payload, cfg)
+        if report.get("used_live_llm"):
+            live_llm_count += 1
+
+        rid = f"{u.id}:{year}"
+        existing = (
+            await db.execute(select(AnnualReportRecord).where(AnnualReportRecord.id == rid))
+        ).scalar_one_or_none()
+        now = utcnow()
+        if existing is None:
+            db.add(
+                AnnualReportRecord(
+                    id=rid,
+                    user_id=u.id,
+                    year=year,
+                    report_json=json.dumps(report, ensure_ascii=False),
+                    published_by=admin.username,
+                    created_at=now,
+                )
+            )
+        else:
+            existing.report_json = json.dumps(report, ensure_ascii=False)
+            existing.published_by = admin.username
+            existing.created_at = now
+        published_count += 1
+
+    await db.commit()
+    return {
+        "year": year,
+        "published_count": published_count,
+        "used_live_llm_count": live_llm_count,
+        "message": f"已为 {published_count} 位用户生成并签发 {year} 年度学习总结报告",
     }
 
 

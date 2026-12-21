@@ -5,6 +5,7 @@ import android.util.Base64
 import com.yancuoce.app.data.local.AppDatabase
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.data.local.ReviewLogEntity
+import com.yancuoce.app.data.local.StudyDailyStatEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,11 +22,12 @@ import javax.crypto.spec.SecretKeySpec
 
 @Serializable
 data class BackupPayload(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val exportedAtEpochMs: Long,
     val taxonomyNodes: List<TaxonomyNodeEntity>,
     val mistakes: List<MistakeEntity>,
     val reviewLogs: List<ReviewLogEntity>,
+    val studyDailyStats: List<StudyDailyStatEntity> = emptyList(),
 )
 
 @Serializable
@@ -59,6 +61,7 @@ object EncryptedBackupManager {
             taxonomyNodes = db.taxonomyDao().getAllNodesOnce(),
             mistakes = db.mistakeDao().getAllOnce(),
             reviewLogs = db.reviewLogDao().getAllOnce(),
+            studyDailyStats = db.studyDailyStatDao().getAllOnce(),
         )
         val plaintext = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
 
@@ -108,6 +111,9 @@ object EncryptedBackupManager {
         db.taxonomyDao().upsertAll(payload.taxonomyNodes)
         db.mistakeDao().upsertAll(payload.mistakes)
         db.reviewLogDao().upsertAll(payload.reviewLogs)
+        if (payload.studyDailyStats.isNotEmpty()) {
+            db.studyDailyStatDao().upsertAll(payload.studyDailyStats)
+        }
         payload.mistakes.size to payload.taxonomyNodes.size
     }
 }

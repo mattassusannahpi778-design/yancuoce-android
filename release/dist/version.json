@@ -1,15 +1,13 @@
 {
-    "versionCode":  4,
-    "versionName":  "1.0.3",
+    "versionCode":  5,
+    "versionName":  "1.0.4",
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
-                      "修复授予安装未知应用权限返回后「再次安装」无响应（现支持返回即自动唤起安装器，不再重复下载）",
-                      "清理所有裸露服务器 IP，统一使用加密 HTTPS 域名 https://acegrad.hk9.ccwu.cc",
-                      "新增账号改密码与昵称修改功能（云端 SQLite 事务安全持久化）"
+                      "全新上线第一页 3D 暴雨夜加油站交互成长反馈页（离线 2K 超清 + 贴近放大 + 多建筑点击互动）；新增目标院校与每年可自定义大考倒计时（考研/高考/自定义 + 原生日历）；新增永久多年度学习档案（全自动前台计时 + 月度曲线/热力图/时段分布 + 管理员通道二年度报告签发台）；清理登录页并修复昵称/账号修改同步与零降画质卡顿优化"
                   ],
-    "sha256":  "8e312985c7fef3e61c26f36731565dcca1351bcf3c4853d693cc1956fac12b54",
-    "fileSizeBytes":  12954069,
+    "sha256":  "8512c53b808be3ec96031aa523d671c1091250b0038a586c1d1232db24940ed0",
+    "fileSizeBytes":  13290984,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

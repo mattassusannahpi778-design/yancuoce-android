@@ -101,3 +101,21 @@ interface ReviewLogDao {
     @Query("DELETE FROM review_logs")
     suspend fun clearAll()
 }
+
+@Dao
+interface StudyDailyStatDao {
+    @Query("SELECT * FROM study_daily_stats ORDER BY dateIso ASC")
+    fun observeAllStats(): Flow<List<StudyDailyStatEntity>>
+
+    @Query("SELECT * FROM study_daily_stats ORDER BY dateIso ASC")
+    suspend fun getAllOnce(): List<StudyDailyStatEntity>
+
+    @Query("SELECT * FROM study_daily_stats WHERE dateIso = :dateIso LIMIT 1")
+    suspend fun getByDateOnce(dateIso: String): StudyDailyStatEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(stat: StudyDailyStatEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(stats: List<StudyDailyStatEntity>)
+}

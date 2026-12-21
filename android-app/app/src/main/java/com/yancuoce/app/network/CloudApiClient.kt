@@ -4,6 +4,7 @@ import com.yancuoce.app.BuildConfig
 import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
+import com.yancuoce.app.data.local.StudyDailyStatEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.data.prefs.LlmProviderPreset
 import com.yancuoce.app.data.prefs.UserSettings
@@ -62,6 +63,31 @@ data class OcrExtractionResult(
     val hasDiagram: Boolean = false,
     val diagramBbox: List<Int>? = null,
     val usedLiveCloudAi: Boolean,
+)
+
+data class AnnualReportHighlight(
+    val title: String,
+    val metric: String,
+    val note: String,
+)
+
+data class AnnualReportResult(
+    val year: Int,
+    val yearKeyword: String,
+    val personaTitle: String,
+    val personaBadge: String,
+    val headlineSummary: String,
+    val timeStory: String,
+    val mistakeBattleStory: String,
+    val highlights: List<AnnualReportHighlight>,
+    val letterToFuture: String,
+    val usedLiveLlm: Boolean,
+)
+
+data class PullSyncPayload(
+    val nodes: List<TaxonomyNodeEntity>,
+    val mistakes: List<MistakeEntity>,
+    val studyStats: List<StudyDailyStatEntity>,
 )
 
 class CloudApiClient {
@@ -130,11 +156,13 @@ class CloudApiClient {
         settings: UserSettings,
         oldPassword: String,
         newPassword: String,
+        newUsername: String? = null,
         displayName: String? = null,
-    ): String = withContext(Dispatchers.IO) {
+    ): Triple<String, String, String> = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("old_password", oldPassword)
             put("new_password", newPassword)
+            if (!newUsername.isNullOrBlank()) put("new_username", newUsername.trim())
             if (!displayName.isNullOrBlank()) put("display_name", displayName.trim())
         }.toString().toRequestBody(jsonMedia)
         val req = Request.Builder()
@@ -142,8 +170,15 @@ class CloudApiClient {
             .header("Authorization", "Bearer ${settings.authToken}")
             .put(body)
             .build()
-        executeJson(req)
-        "密码已安全更新"
+        val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        val updatedToken = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: settings.authToken
+        val updatedUsername = obj["username"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: newUsername?.trim()?.takeIf { it.isNotBlank() }
+            ?: settings.username
+        val updatedDisplayName = obj["display_name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: settings.displayName
+        Triple(updatedToken, updatedUsername, updatedDisplayName)
     }
 
     private fun parseAuthResponse(raw: String): AuthResponse {
@@ -585,6 +620,7 @@ class CloudApiClient {
         settings: UserSettings,
         nodes: List<TaxonomyNodeEntity>,
         mistakes: List<MistakeEntity>,
+        studyStats: List<StudyDailyStatEntity> = emptyList(),
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put(
@@ -642,6 +678,21 @@ class CloudApiClient {
                     }
                 }
             )
+            put(
+                "study_daily_stats",
+                buildJsonArray {
+                    studyStats.forEach { st ->
+                        add(
+                            buildJsonObject {
+                                put("date_iso", st.dateIso)
+                                put("total_seconds", st.totalSeconds)
+                                put("hourly_seconds_json", st.hourlySecondsJson)
+                                put("session_count", st.sessionCount)
+                            }
+                        )
+                    }
+                }
+            )
         }.toString().toRequestBody(jsonMedia)
 
         val req = Request.Builder()
@@ -654,7 +705,7 @@ class CloudApiClient {
             (obj["upserted_mistakes"]?.jsonPrimitive?.intOrNull ?: 0)
     }
 
-    suspend fun pullSync(settings: UserSettings): Pair<List<TaxonomyNodeEntity>, List<MistakeEntity>> =
+    suspend fun pullSync(settings: UserSettings): PullSyncPayload =
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/sync/pull")
@@ -706,8 +757,69 @@ class CloudApiClient {
                     deleted = m["deleted"]?.jsonPrimitive?.booleanOrNull ?: false,
                 )
             }
-            nodes to mistakes
+            val stats = (obj["study_daily_stats"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val st = el.jsonObject
+                val dateIso = st["date_iso"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                StudyDailyStatEntity(
+                    dateIso = dateIso,
+                    totalSeconds = st["total_seconds"]?.jsonPrimitive?.intOrNull ?: 0,
+                    hourlySecondsJson = st["hourly_seconds_json"]?.jsonPrimitive?.contentOrNull ?: "{}",
+                    sessionCount = st["session_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                )
+            }
+            PullSyncPayload(nodes = nodes, mistakes = mistakes, studyStats = stats)
         }
+
+    suspend fun fetchPublishedAnnualReports(settings: UserSettings): List<AnnualReportResult> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/annual-reports")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            val root = json.parseToJsonElement(executeJson(req)).jsonObject
+            (root["reports"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val obj = el.jsonObject
+                val highlights = (obj["highlights"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { hEl ->
+                    val h = hEl.jsonObject
+                    AnnualReportHighlight(
+                        title = h["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
+                        metric = h["metric"]?.jsonPrimitive?.contentOrNull ?: "",
+                        note = h["note"]?.jsonPrimitive?.contentOrNull ?: "",
+                    )
+                }
+                AnnualReportResult(
+                    year = obj["year"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
+                    yearKeyword = obj["year_keyword"]?.jsonPrimitive?.contentOrNull ?: "静水深流",
+                    personaTitle = obj["persona_title"]?.jsonPrimitive?.contentOrNull ?: "深夜加油站守灯人",
+                    personaBadge = obj["persona_badge"]?.jsonPrimitive?.contentOrNull ?: "",
+                    headlineSummary = obj["headline_summary"]?.jsonPrimitive?.contentOrNull ?: "",
+                    timeStory = obj["time_story"]?.jsonPrimitive?.contentOrNull ?: "",
+                    mistakeBattleStory = obj["mistake_battle_story"]?.jsonPrimitive?.contentOrNull ?: "",
+                    highlights = highlights,
+                    letterToFuture = obj["letter_to_future"]?.jsonPrimitive?.contentOrNull ?: "",
+                    usedLiveLlm = obj["used_live_llm"]?.jsonPrimitive?.booleanOrNull ?: false,
+                )
+            }
+        }
+
+    suspend fun adminPublishAnnualReports(
+        settings: UserSettings,
+        year: Int,
+        targetUsername: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("year", year)
+            if (!targetUsername.isNullOrBlank()) put("target_username", targetUsername.trim())
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/admin/annual-reports/publish")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .post(body)
+            .build()
+        val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        obj["message"]?.jsonPrimitive?.contentOrNull ?: "已签发 ${year} 年度学习报告"
+    }
 
     private fun callDirectOpenAiChat(
         baseUrl: String,
