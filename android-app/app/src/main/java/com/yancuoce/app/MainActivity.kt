@@ -106,6 +106,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     val isAiDetailBusy by viewModel.isAiDetailBusy.collectAsState()
     val otaCheckResult by viewModel.otaCheckResult.collectAsState()
     val otaDownloadState by viewModel.otaDownloadState.collectAsState()
+    val isCheckingOta by viewModel.isCheckingOta.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
     val adminLlmConfig by viewModel.adminLlmConfig.collectAsState()
     val isAdminSaving by viewModel.isAdminSaving.collectAsState()
@@ -267,6 +268,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         mistakeCount = mistakes.size,
                         nodeCount = taxonomyNodes.size,
                         isSyncing = isSyncing,
+                        isCheckingOta = isCheckingOta,
                         onRefreshAdminConfig = viewModel::loadAdminLlmConfig,
                         onFetchModels = { ch, url, key -> viewModel.fetchModelsForChannel(ch, url, key, silent = false) },
                         onAdminPublishAnnualReports = viewModel::adminPublishAnnualReports,
@@ -283,7 +285,14 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         onExportPdf = { viewModel.exportPdfBooklet() },
                         onExportEncryptedBackup = viewModel::exportEncryptedVault,
                         onRestoreEncryptedBackup = viewModel::restoreLatestEncryptedVault,
-                        onCheckOtaUpdate = { viewModel.checkOtaUpdate(silentIfUpToDate = false) },
+                        onCheckOtaUpdate = { cUrl, oUrl ->
+                            viewModel.saveCloudUrls(cUrl, oUrl)
+                            viewModel.checkOtaUpdate(
+                                silentIfUpToDate = false,
+                                cloudUrlOverride = cUrl,
+                                otaUrlOverride = oUrl,
+                            )
+                        },
                         )
                     }
                 }

@@ -180,10 +180,9 @@ fun TaxonomyAtlasScreen(
                             )
                             if (node.trapSummary.isNotBlank()) {
                                 Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "通用陷阱：${node.trapSummary}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.inkSecondary,
+                                LatexMathView(
+                                    content = "**通用陷阱**：${node.trapSummary}",
+                                    fontSizePx = 13,
                                 )
                             }
 
@@ -241,7 +240,7 @@ fun TaxonomyAtlasScreen(
                                         ) {
                                             Column(modifier = Modifier.padding(10.dp)) {
                                                 Text(
-                                                    text = "错题 #${idx + 1} · 掌握度 ${(m.masteryLevel * 100).toInt()}%",
+                                                    text = "错题 #${idx + 1} · 已复盘 ${m.fsrsReps} 次 · 失手 ${m.wrongCount} 次",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = palette.prussianCobalt,
                                                 )
@@ -381,10 +380,9 @@ fun ComparePatternScreen(
                                 color = palette.sealVermilion,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = node.trapSummary.ifBlank { "这两道题虽外衣不同，但均触发同一核心解法与边界陷阱。" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkPrimary,
+                            LatexMathView(
+                                content = node.trapSummary.ifBlank { "这两道题虽外衣不同，但均触发同一核心解法与边界陷阱。" },
+                                fontSizePx = 14,
                             )
                         }
                     }

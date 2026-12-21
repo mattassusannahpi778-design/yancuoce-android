@@ -85,6 +85,7 @@ fun ProfileSettingsScreen(
     mistakeCount: Int,
     nodeCount: Int,
     isSyncing: Boolean,
+    isCheckingOta: Boolean,
     onRefreshAdminConfig: () -> Unit,
     onFetchModels: (String, String, String) -> Unit,
     onAdminPublishAnnualReports: (Int, String?) -> Unit,
@@ -101,7 +102,7 @@ fun ProfileSettingsScreen(
     onExportPdf: () -> Unit,
     onExportEncryptedBackup: (String) -> Unit,
     onRestoreEncryptedBackup: (String) -> Unit,
-    onCheckOtaUpdate: () -> Unit,
+    onCheckOtaUpdate: (String, String) -> Unit,
 ) {
     val palette = LocalEditorialColors.current
 
@@ -433,17 +434,25 @@ fun ProfileSettingsScreen(
                         Text("保存地址")
                     }
                     Button(
-                        onClick = {
-                            onSaveUrls(cloudUrl, otaUrl)
-                            onCheckOtaUpdate()
-                        },
+                        onClick = { onCheckOtaUpdate(cloudUrl, otaUrl) },
+                        enabled = !isCheckingOta,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = palette.jadeMastery),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("检查更新")
+                        if (isCheckingOta) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("检查中…")
+                        } else {
+                            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("检查更新")
+                        }
                     }
                 }
             }

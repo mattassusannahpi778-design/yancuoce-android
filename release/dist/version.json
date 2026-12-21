@@ -1,15 +1,15 @@
 {
-    "versionCode":  6,
-    "versionName":  "1.0.5",
+    "versionCode":  7,
+    "versionName":  "1.0.6",
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
-                      "清理目标院校名校预设与冗余快捷日期，新增短/中/长三阶梯备考成就墙与进度条",
-                      "清理3套演示假真题卷并严格锁定仅管理员可导入与删除真题",
-                      "根治OTA下载进度条不可见问题：修复主线程观察者重建、80ms节流测速、8dp可视化进度卡片及香港服务器零等待流式加速代理"
+                      "全面修复KaTeX数学公式渲染：通用陷阱改用KaTeX排版、升级离线虚拟HTTPS资源拦截引擎并自动自愈大模型双重转义与历史脏LaTeX",
+                      "加固后端单管理员唯一性防重种子漏洞与自动清理重复默认账号，注册严格锁定普通用户角色",
+                      "为检查更新按钮新增实时加载态，配合香港服务器优先节点实现毫秒级更新响应"
                   ],
-    "sha256":  "4623a167f50f5f605638d0557ef65fd20f5cbb5990cc77c1a2782c8535f2da97",
-    "fileSizeBytes":  13307372,
+    "sha256":  "6186036497e3be708e444970612c0cc5f1cf37815016650021c64da3e2305047",
+    "fileSizeBytes":  13307376,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

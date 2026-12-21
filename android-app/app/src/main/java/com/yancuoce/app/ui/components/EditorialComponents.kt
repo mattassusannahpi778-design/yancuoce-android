@@ -345,10 +345,9 @@ fun CollectOutcomeSheet(
                         color = palette.inkPrimary,
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = alert.trapSummary.ifBlank { alert.warningMessage },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkSecondary,
+                    LatexMathView(
+                        content = alert.trapSummary.ifBlank { alert.warningMessage },
+                        fontSizePx = 14,
                     )
                 }
             }

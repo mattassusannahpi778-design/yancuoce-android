@@ -68,8 +68,25 @@ from .fsrs import schedule_fsrs
 
 
 async def seed_default_admin(db: AsyncSession) -> None:
-    existing = (await db.execute(select(User).where(User.username == "admin"))).scalar_one_or_none()
-    if existing is None:
+    """
+    Guarantee exactly ONE bootstrap admin exists:
+    - If a real admin already exists (e.g. renamed from 'admin' to '樱落万花'), NEVER re-seed a default 'admin'.
+    - Self-heal: if a previous restart accidentally re-created a duplicate default 'admin' ('系统管理员')
+      alongside an existing renamed admin, remove the duplicate default row cleanly.
+    """
+    admins = (await db.execute(select(User).where(User.role == "admin"))).scalars().all()
+    if len(admins) > 1:
+        non_default_admins = [
+            u for u in admins
+            if not (u.username == "admin" and u.display_name == "系统管理员")
+        ]
+        if non_default_admins:
+            for dup in admins:
+                if dup.username == "admin" and dup.display_name == "系统管理员":
+                    await db.delete(dup)
+            await db.commit()
+            return
+    if len(admins) == 0:
         db.add(
             User(
                 id="u-admin-root",
@@ -347,6 +364,7 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
         password_hash=hash_password(req.password),
         display_name=req.display_name.strip() or req.username.strip(),
         target_exam=req.target_exam,
+        role="user",
     )
     db.add(user)
     await db.commit()

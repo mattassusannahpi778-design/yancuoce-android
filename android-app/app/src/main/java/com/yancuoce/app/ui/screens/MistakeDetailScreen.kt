@@ -105,7 +105,7 @@ fun MistakeDetailScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("错题精研工坊", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
                     Text(
-                        "已复盘 ${mistake.fsrsReps} 次 · 失手 ${mistake.wrongCount} 次 · 掌握度 ${(mistake.masteryLevel * 100).toInt()}%",
+                        "已复盘 ${mistake.fsrsReps} 次 · 失手 ${mistake.wrongCount} 次",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.inkSecondary,
                     )

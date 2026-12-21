@@ -257,3 +257,45 @@ def test_full_cloud_workflow(client: TestClient):
     assert ocr_resp.status_code == 200
     assert "$I = \\iint_D" in ocr_resp.json()["stem_latex"]
     assert ocr_resp.json()["has_diagram"] is True
+
+    # 14. Admin Uniqueness: renaming admin to 樱落万花 and re-running seed_default_admin MUST NOT create a second admin
+    rename_resp = client.put(
+        "/api/v1/auth/password",
+        headers=admin_headers,
+        json={
+            "old_password": "admin123456",
+            "new_username": "樱落万花",
+            "display_name": "樱落万花",
+        },
+    )
+    assert rename_resp.status_code == 200, rename_resp.text
+
+    import asyncio
+    from sqlalchemy import select
+    import app.main as main_mod
+    from app.database import User
+
+    async def _verify_single_admin():
+        async with main_mod.AsyncSessionLocal() as db:
+            await main_mod.seed_default_admin(db)
+            admins = (await db.execute(select(User).where(User.role == "admin"))).scalars().all()
+            assert len(admins) == 1
+            assert admins[0].username == "樱落万花"
+            # Even if a duplicate default admin existed, seed_default_admin self-heals and deletes it!
+            db.add(
+                User(
+                    id="u-rogue-admin",
+                    username="admin",
+                    email="rogue-admin@yancuoce.app",
+                    password_hash="x",
+                    display_name="系统管理员",
+                    role="admin",
+                )
+            )
+            await db.commit()
+            await main_mod.seed_default_admin(db)
+            admins_after = (await db.execute(select(User).where(User.role == "admin"))).scalars().all()
+            assert len(admins_after) == 1
+            assert admins_after[0].username == "樱落万花"
+
+    asyncio.run(_verify_single_admin())

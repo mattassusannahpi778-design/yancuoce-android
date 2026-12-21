@@ -3,8 +3,11 @@ package com.yancuoce.app.ui.components
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
@@ -16,8 +19,9 @@ import com.yancuoce.app.ui.theme.LocalEditorialColors
 
 /**
  * Offline publication-grade KaTeX LaTeX renderer backed by local `assets/katex/`.
- * Supports inline `$ ... $`, block `$$ ... $$`, Markdown bold `**...**`, code ticks,
- * and automatic Light/Dark theme synchronization with zero external network latency.
+ * Serves KaTeX JS/CSS/WOFF2 fonts over a virtual HTTPS origin (`https://katex.local/katex/...`)
+ * via `WebViewClient.shouldInterceptRequest` so Android 9..16 WebViews never block `file://` fonts
+ * or scripts, and auto-heals over-escaped LaTeX (`\\frac`, `\\iint`, `\$...\$`) before rendering.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -39,7 +43,8 @@ fun LatexMathView(
     }
 
     val html = remember(content, textHex, accentHex, codeBgHex, fontSizePx, maxHeightPx) {
-        val escaped = escapeHtmlKeepingMath(content)
+        val normalized = normalizeLatexForKatex(content)
+        val escaped = escapeHtmlKeepingMath(normalized)
         val overflowStyle = if (maxHeightPx != null) {
             "max-height:${maxHeightPx}px; overflow:hidden;"
         } else {
@@ -51,9 +56,9 @@ fun LatexMathView(
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-          <link rel="stylesheet" href="file:///android_asset/katex/katex.min.css" />
-          <script src="file:///android_asset/katex/katex.min.js"></script>
-          <script src="file:///android_asset/katex/auto-render.min.js"></script>
+          <link rel="stylesheet" href="https://katex.local/katex/katex.min.css" />
+          <script src="https://katex.local/katex/katex.min.js"></script>
+          <script src="https://katex.local/katex/auto-render.min.js"></script>
           <style>
             * { box-sizing: border-box; }
             html, body {
@@ -87,19 +92,27 @@ fun LatexMathView(
         <body>
           <div id="math-root">$escaped</div>
           <script>
-            document.addEventListener("DOMContentLoaded", function() {
-              if (typeof renderMathInElement === "function") {
-                renderMathInElement(document.getElementById("math-root"), {
-                  delimiters: [
-                    {left: "$$", right: "$$", display: true},
-                    {left: "$", right: "$", display: false},
-                    {left: "\\(", right: "\\)", display: false},
-                    {left: "\\[", right: "\\]", display: true}
-                  ],
-                  throwOnError: false
-                });
+            (function() {
+              function doRender() {
+                var root = document.getElementById("math-root");
+                if (root && typeof renderMathInElement === "function" && !root.dataset.rendered) {
+                  root.dataset.rendered = "1";
+                  renderMathInElement(root, {
+                    delimiters: [
+                      {left: "$$", right: "$$", display: true},
+                      {left: "$", right: "$", display: false},
+                      {left: "\\(", right: "\\)", display: false},
+                      {left: "\\[", right: "\\]", display: true}
+                    ],
+                    throwOnError: false,
+                    strict: false
+                  });
+                }
               }
-            });
+              doRender();
+              document.addEventListener("DOMContentLoaded", doRender);
+              window.addEventListener("load", doRender);
+            })();
           </script>
         </body>
         </html>
@@ -117,10 +130,37 @@ fun LatexMathView(
                 setBackgroundColor(Color.TRANSPARENT)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val url = request?.url ?: return null
+                        if (url.host == "katex.local") {
+                            val assetPath = url.path?.trimStart('/') ?: return null
+                            return runCatching {
+                                val mime = when {
+                                    assetPath.endsWith(".js") -> "application/javascript"
+                                    assetPath.endsWith(".css") -> "text/css"
+                                    assetPath.endsWith(".woff2") -> "font/woff2"
+                                    assetPath.endsWith(".woff") -> "font/woff"
+                                    assetPath.endsWith(".ttf") -> "font/ttf"
+                                    else -> "application/octet-stream"
+                                }
+                                WebResourceResponse(
+                                    mime,
+                                    "UTF-8",
+                                    context.assets.open(assetPath),
+                                )
+                            }.getOrNull()
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                }
                 settings.apply {
                     javaScriptEnabled = true
                     allowFileAccess = true
-                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     domStorageEnabled = false
                 }
             }
@@ -129,7 +169,7 @@ fun LatexMathView(
             if (webView.tag != html) {
                 webView.tag = html
                 webView.loadDataWithBaseURL(
-                    "file:///android_asset/katex/",
+                    "https://katex.local/katex/",
                     html,
                     "text/html",
                     "utf-8",
@@ -144,6 +184,30 @@ fun LatexMathView(
             }
         },
     )
+}
+
+/**
+ * Heals common LaTeX escaping artifacts produced by LLMs or legacy double-escaped JSON strings:
+ *  - `\$` math delimiters -> `$`
+ *  - Double-escaped commands like `\\iint`, `\\frac`, `\\cos`, `\\le`, `\\{`, `\\,` -> `\iint`, `\frac`, ...
+ *  - Legacy mangled shell-interpolated math like `\ = \iint_D ... $` -> `$I = \iint_D ...$`
+ */
+internal fun normalizeLatexForKatex(raw: String): String {
+    var s = raw
+    // 1. Heal escaped dollar delimiters (`\$...\$`) into standard `$`
+    if (s.contains("\\$")) {
+        s = s.replace("\\$", "$")
+    }
+    // 2. Heal double-escaped LaTeX commands (`\\frac`, `\\iint`, `\\{`, `\\}`, `\\,`, `\\;`, `\\!`, `\\ `)
+    //    while preserving genuine matrix/cases line breaks (`\\ ` followed by newline or `\\` before space+digit/letter outside command)
+    s = Regex("""\\\\([a-zA-Z]+|[{},;!|()\[\]])""").replace(s) { m ->
+        "\\${m.groupValues[1]}"
+    }
+    // 3. Heal legacy corrupted stem where `$I` or `$D` before ` = \` was stripped into `\ = \`
+    s = Regex("""(?<!\\)\\\s*=\s*(\\[a-zA-Z{][^$]+?)\$""").replace(s) { m ->
+        "\$${m.groupValues[1]}\$"
+    }
+    return s
 }
 
 private fun escapeHtmlKeepingMath(raw: String): String {

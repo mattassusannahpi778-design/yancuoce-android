@@ -4,7 +4,9 @@ import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.domain.FsrsEngine
 import com.yancuoce.app.domain.TaxonomyEngine
 import com.yancuoce.app.system.OtaUpdateManager
+import com.yancuoce.app.ui.components.normalizeLatexForKatex
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -85,5 +87,18 @@ class CoreEnginesTest {
         assertTrue(urls[1].startsWith("https://ghfast.top/https://github.com/"))
         assertTrue(urls[2].startsWith("https://gh-proxy.com/https://github.com/"))
         assertTrue(urls[3].startsWith("https://github.com/"))
+    }
+
+    @Test
+    fun katexNormalizerHealsOverEscapedAndLegacyMathStrings() {
+        val raw = "计算二重积分 \\ = \\\\iint_D (x^2 + 3y)\\\\,dx\\\\,dy\\\$，其中 \\ = \\\\{(x,y) \\\\mid x^2 + y^2 \\\\le 2x\\\\}\\\$。"
+        val healed = normalizeLatexForKatex(raw)
+        assertTrue(healed.contains("\$\\iint_D (x^2 + 3y)\\,dx\\,dy\$"))
+        assertTrue(healed.contains("\$\\{(x,y) \\mid x^2 + y^2 \\le 2x\\}\$"))
+        assertFalse(healed.contains("\\\\iint"))
+        assertFalse(healed.contains("\\$"))
+
+        val normal = "偏心圆边界 \$x^2+y^2=2x\$ 转极坐标为 \$r=2\\cos\\theta\$"
+        assertEquals(normal, normalizeLatexForKatex(normal))
     }
 }

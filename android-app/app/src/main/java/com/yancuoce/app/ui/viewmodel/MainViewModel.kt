@@ -180,6 +180,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _otaDownloadState = MutableStateFlow<OtaDownloadState?>(null)
     val otaDownloadState = _otaDownloadState.asStateFlow()
 
+    private val _isCheckingOta = MutableStateFlow(false)
+    val isCheckingOta = _isCheckingOta.asStateFlow()
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing = _isSyncing.asStateFlow()
 
@@ -1000,22 +1003,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkOtaUpdate(silentIfUpToDate: Boolean = false) {
+    fun checkOtaUpdate(
+        silentIfUpToDate: Boolean = false,
+        cloudUrlOverride: String? = null,
+        otaUrlOverride: String? = null,
+    ) {
+        if (_isCheckingOta.value) return
         viewModelScope.launch {
-            val s = settings.value
-            val result = otaManager.checkForUpdate(s.otaManifestUrl, s.cloudBaseUrl)
-            when (result) {
-                is OtaCheckResult.UpdateAvailable -> _otaCheckResult.value = result
-                is OtaCheckResult.UpToDate -> {
-                    if (!silentIfUpToDate) {
-                        _toastMessage.value = "当前已是最新版本 v${result.currentVersionName}"
+            _isCheckingOta.value = true
+            try {
+                val s = settings.value
+                val manifestUrl = otaUrlOverride?.takeIf { it.isNotBlank() } ?: s.otaManifestUrl
+                val cloudUrl = cloudUrlOverride?.takeIf { it.isNotBlank() } ?: s.cloudBaseUrl
+                val result = otaManager.checkForUpdate(manifestUrl, cloudUrl)
+                when (result) {
+                    is OtaCheckResult.UpdateAvailable -> _otaCheckResult.value = result
+                    is OtaCheckResult.UpToDate -> {
+                        if (!silentIfUpToDate) {
+                            _toastMessage.value = "当前已是最新版本 v${result.currentVersionName}"
+                        }
+                    }
+                    is OtaCheckResult.Failed -> {
+                        if (!silentIfUpToDate) {
+                            _toastMessage.value = result.reason
+                        }
                     }
                 }
-                is OtaCheckResult.Failed -> {
-                    if (!silentIfUpToDate) {
-                        _toastMessage.value = result.reason
-                    }
-                }
+            } finally {
+                _isCheckingOta.value = false
             }
         }
     }
