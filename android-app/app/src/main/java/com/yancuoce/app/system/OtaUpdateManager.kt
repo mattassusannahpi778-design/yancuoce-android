@@ -72,17 +72,17 @@ class OtaUpdateManager {
         val candidates = mutableListOf<String>()
         val clean = primaryUrl.trim()
         val cleanCloud = cloudBaseUrl.trim().trimEnd('/')
+        // Prioritize self-hosted HTTPS cloud server FIRST for instant (<200ms) checks on Mainland China networks
+        if (cleanCloud.isNotBlank()) {
+            candidates += "$cleanCloud/api/v1/ota/latest"
+        }
         if (clean.isNotBlank()) {
-            // Try fast domestic mirrors & GitHub primary
             if (clean.startsWith("https://github.com/")) {
-                candidates += clean
                 domesticMirrors.forEach { prefix -> candidates += "$prefix$clean" }
+                candidates += clean
             } else {
                 candidates += clean
             }
-        }
-        if (cleanCloud.isNotBlank()) {
-            candidates += "$cleanCloud/api/v1/ota/latest"
         }
         return candidates.distinct()
     }

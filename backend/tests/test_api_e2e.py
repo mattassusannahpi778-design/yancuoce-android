@@ -186,10 +186,14 @@ def test_full_cloud_workflow(client: TestClient):
     assert len(pull.json()["mistakes"]) == 3
     assert len(pull.json()["taxonomy_nodes"]) == 2
 
-    # 10. OTA Latest Manifest
-    ota = client.get("/api/v1/ota/latest")
+    # 10. OTA Latest Manifest (must resolve v1.0.4+ even when YANCUOCE_OTA_DIR is empty & prepend server proxy URL)
+    ota = client.get("/api/v1/ota/latest", headers={"x-forwarded-proto": "https"})
     assert ota.status_code == 200
-    assert "downloadUrls" in ota.json()
+    ota_json = ota.json()
+    assert ota_json["versionCode"] >= 5
+    assert "downloadUrls" in ota_json
+    assert ota_json["downloadUrls"][0].startswith("https://")
+    assert ota_json["downloadUrls"][0].endswith("/api/v1/ota/download/yancuoce-release.apk")
 
     # 11. Role-Based Access Control: Regular user CANNOT modify cloud models (403)
     forbidden = client.get("/api/v1/admin/llm-config", headers=headers)

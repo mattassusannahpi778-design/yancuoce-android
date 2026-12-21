@@ -81,9 +81,9 @@ class CoreEnginesTest {
             cloudBaseUrl = "https://api.example.com",
         )
         assertEquals(4, urls.size)
-        assertTrue(urls[0].startsWith("https://github.com/"))
+        assertEquals("https://api.example.com/api/v1/ota/latest", urls[0])
         assertTrue(urls[1].startsWith("https://ghfast.top/https://github.com/"))
         assertTrue(urls[2].startsWith("https://gh-proxy.com/https://github.com/"))
-        assertEquals("https://api.example.com/api/v1/ota/latest", urls[3])
+        assertTrue(urls[3].startsWith("https://github.com/"))
     }
 }

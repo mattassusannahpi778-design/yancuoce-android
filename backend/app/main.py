@@ -12,14 +12,20 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import os
+import tempfile
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile, status
+import httpx
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -1305,13 +1311,74 @@ async def admin_publish_annual_reports(
 
 
 # ---------------------------------------------------------------------------
-# OTA Update Manifest & Self-Hosted / Local Test Mirror Endpoint
+# OTA Update Manifest & Self-Hosted / GitHub Auto-Synced Mirror Endpoint
 # ---------------------------------------------------------------------------
-@app.get("/api/v1/ota/latest")
-async def ota_latest():
-    ota_path = Path(settings.ota_dir) / "version.json"
-    if ota_path.exists():
-        return json.loads(ota_path.read_text(encoding="utf-8"))
+_REPO_OTA_DIR = Path(__file__).resolve().parent.parent.parent / "release" / "dist"
+_GITHUB_OTA_CACHE: dict[str, Any] = {"fetched_at": 0.0, "manifest": None}
+_OTA_DOWNLOAD_LOCK = asyncio.Lock()
+
+
+def _read_manifest_file(path: Path) -> dict[str, Any] | None:
+    try:
+        if path.exists() and path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict) and "versionCode" in data:
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _compute_file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+async def _fetch_github_latest_manifest() -> dict[str, Any] | None:
+    now = time.monotonic()
+    cached = _GITHUB_OTA_CACHE.get("manifest")
+    if cached is not None and (now - float(_GITHUB_OTA_CACHE.get("fetched_at", 0.0))) < 60.0:
+        return cached
+    url = f"https://github.com/{settings.ota_github_repo}/releases/latest/download/version.json"
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=4.5) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200:
+                text = resp.content.decode("utf-8-sig", errors="replace")
+                data = json.loads(text)
+                if isinstance(data, dict) and "versionCode" in data:
+                    _GITHUB_OTA_CACHE["fetched_at"] = now
+                    _GITHUB_OTA_CACHE["manifest"] = data
+                    return data
+    except Exception:
+        pass
+    return cached
+
+
+async def _resolve_latest_manifest() -> dict[str, Any]:
+    candidates: list[dict[str, Any]] = []
+    for p in (Path(settings.ota_dir) / "version.json", _REPO_OTA_DIR / "version.json"):
+        m = _read_manifest_file(p)
+        if m is not None:
+            candidates.append(m)
+    gh_manifest = await _fetch_github_latest_manifest()
+    if gh_manifest is not None:
+        candidates.append(gh_manifest)
+
+    if candidates:
+        # Pick highest versionCode; on tie prefer one carrying a real sha256
+        best = max(
+            candidates,
+            key=lambda m: (int(m.get("versionCode", 0)), 1 if str(m.get("sha256", "")).strip() else 0),
+        )
+        return dict(best)
+
     return {
         "versionCode": 1,
         "versionName": "1.0.0",
@@ -1333,14 +1400,109 @@ async def ota_latest():
     }
 
 
+def _writable_ota_dir() -> Path:
+    for candidate in (Path(settings.ota_dir), Path(tempfile.gettempdir()) / "yancuoce_ota"):
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            probe = candidate / ".write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return candidate
+        except Exception:
+            continue
+    return Path(tempfile.gettempdir())
+
+
+async def _ensure_apk_cached(safe_name: str, expected_sha256: str = "") -> Path | None:
+    expected = expected_sha256.strip().lower()
+    # Fast path without lock: already cached & hash-verified
+    for folder in (Path(settings.ota_dir), _REPO_OTA_DIR, Path(tempfile.gettempdir()) / "yancuoce_ota"):
+        p = folder / safe_name
+        if p.exists() and p.is_file() and p.stat().st_size > 0:
+            if not expected or _compute_file_sha256(p) == expected:
+                return p
+
+    # Slow path: stream from GitHub Releases onto HK server local disk (serialized by lock)
+    async with _OTA_DOWNLOAD_LOCK:
+        for folder in (Path(settings.ota_dir), _REPO_OTA_DIR, Path(tempfile.gettempdir()) / "yancuoce_ota"):
+            p = folder / safe_name
+            if p.exists() and p.is_file() and p.stat().st_size > 0:
+                if not expected or _compute_file_sha256(p) == expected:
+                    return p
+
+        cache_dir = _writable_ota_dir()
+        target = cache_dir / safe_name
+        part = cache_dir / f"{safe_name}.part"
+        github_url = f"https://github.com/{settings.ota_github_repo}/releases/latest/download/{safe_name}"
+        try:
+            hasher = hashlib.sha256()
+            async with httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(10.0, read=120.0)) as client:
+                async with client.stream("GET", github_url) as resp:
+                    if resp.status_code != 200:
+                        return None
+                    with part.open("wb") as out:
+                        async for chunk in resp.aiter_bytes(65536):
+                            out.write(chunk)
+                            hasher.update(chunk)
+            actual = hasher.hexdigest().lower()
+            if expected and actual != expected:
+                part.unlink(missing_ok=True)
+                return None
+            os.replace(part, target)
+            return target
+        except Exception:
+            part.unlink(missing_ok=True)
+            return None
+
+
+def _public_base_url(request: Request) -> str:
+    base = str(request.base_url).rstrip("/")
+    fwd_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if fwd_proto == "https" and base.startswith("http://"):
+        base = "https://" + base[len("http://"):]
+    return base
+
+
+@app.get("/api/v1/ota/latest")
+async def ota_latest(request: Request):
+    manifest = await _resolve_latest_manifest()
+    base = _public_base_url(request)
+    proxy_apk_url = f"{base}/api/v1/ota/download/yancuoce-release.apk"
+    raw_urls = list(manifest.get("downloadUrls") or [])
+    # Always put our own HTTPS HK server mirror FIRST so Mainland China phones download
+    # instantly without relying on blocked GitHub or flaky third-party proxies!
+    dedup_urls = [proxy_apk_url] + [u for u in raw_urls if u != proxy_apk_url]
+    manifest["downloadUrls"] = dedup_urls
+
+    # Warm APK cache in background so clicking "立即更新" starts streaming immediately
+    expected_sha = str(manifest.get("sha256", "")).strip()
+    if expected_sha and not os.getenv("PYTEST_CURRENT_TEST"):
+        asyncio.create_task(_ensure_apk_cached("yancuoce-release.apk", expected_sha))
+    return manifest
+
+
 @app.get("/api/v1/ota/download/{filename}")
 async def ota_download(filename: str):
     safe_name = Path(filename).name
-    target = Path(settings.ota_dir) / safe_name
-    if not target.exists() or not target.is_file():
-        raise HTTPException(status_code=404, detail="APK 安装包尚未发布")
+    if not (safe_name.endswith(".apk") or safe_name == "version.json"):
+        raise HTTPException(status_code=400, detail="不支持的文件类型")
+
+    expected_sha = ""
+    if safe_name.endswith(".apk"):
+        manifest = await _resolve_latest_manifest()
+        expected_sha = str(manifest.get("sha256", "")).strip()
+
+    target = await _ensure_apk_cached(safe_name, expected_sha)
+    if target is None or not target.exists():
+        raise HTTPException(status_code=404, detail="APK 安装包尚未发布或镜像同步失败")
+
+    media_type = (
+        "application/vnd.android.package-archive"
+        if safe_name.endswith(".apk")
+        else "application/json"
+    )
     return FileResponse(
         path=str(target),
-        media_type="application/vnd.android.package-archive",
+        media_type=media_type,
         filename=safe_name,
     )
