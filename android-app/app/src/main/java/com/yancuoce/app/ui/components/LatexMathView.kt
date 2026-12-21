@@ -198,9 +198,11 @@ internal fun normalizeLatexForKatex(raw: String): String {
     if (s.contains("\\$")) {
         s = s.replace("\\$", "$")
     }
-    // 2. Heal double-escaped LaTeX commands (`\\frac`, `\\iint`, `\\{`, `\\}`, `\\,`, `\\;`, `\\!`, `\\ `)
-    //    while preserving genuine matrix/cases line breaks (`\\ ` followed by newline or `\\` before space+digit/letter outside command)
-    s = Regex("""\\\\([a-zA-Z]+|[{},;!|()\[\]])""").replace(s) { m ->
+    // 2. Heal double-escaped LaTeX commands (`\\frac`, `\\iint`, `\\{`, `\\}`, `\\,`, `\\;`)
+    //    without EVER touching matrix/cases row breaks like `\\ 0`, `\\ x`, `\\ -1`!
+    s = Regex(
+        """\\\\(iiint|iint|int|dfrac|tfrac|frac|sqrt|sum|prod|lim|arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|ln|log|exp|leq|le|geq|ge|neq|ne|approx|equiv|sim|mid|cdot|times|pm|mp|rightarrow|Rightarrow|implies|to|infty|partial|nabla|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|omega|xi|eta|varphi|phi|psi|varepsilon|epsilon|left|right|begin|end|text|mathrm|mathbf|mathbb|mathcal|overline|underline|hat|tilde|vec|bar|qquad|quad|[{},;!|])"""
+    ).replace(s) { m ->
         "\\${m.groupValues[1]}"
     }
     // 3. Heal legacy corrupted stem where `$I` or `$D` before ` = \` was stripped into `\ = \`

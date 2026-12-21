@@ -304,7 +304,10 @@ def parse_pdf_exam(
 
 
 async def persist_imported_exam(db: AsyncSession, payload: dict[str, Any]) -> ExamPaper:
-    exam_id = payload.get("id") or f"exam-{uuid.uuid4().hex[:10]}"
+    exam_id = (payload.get("id") or "").strip() or f"exam-{uuid.uuid4().hex[:10]}"
+    # Idempotent upsert: if exam_id already exists, cleanly replace its metadata and questions
+    await db.execute(delete(ExamQuestion).where(ExamQuestion.exam_id == exam_id))
+    await db.execute(delete(ExamPaper).where(ExamPaper.id == exam_id))
     paper = ExamPaper(
         id=exam_id,
         title=payload["title"],
@@ -318,7 +321,7 @@ async def persist_imported_exam(db: AsyncSession, payload: dict[str, Any]) -> Ex
     for idx, q in enumerate(payload.get("questions", []), start=1):
         db.add(
             ExamQuestion(
-                id=q.get("id") or f"{exam_id}-q{idx}-{uuid.uuid4().hex[:6]}",
+                id=q.get("id") or f"{exam_id}-q{idx}",
                 exam_id=exam_id,
                 order_num=int(q.get("order_num", idx)),
                 question_type=q.get("question_type", "解答题"),

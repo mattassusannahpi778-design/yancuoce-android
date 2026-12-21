@@ -525,20 +525,24 @@ class MistakeRepository(
         }
 
         // 3. Refresh latest exam papers from cloud (excluding legacy demo papers)
-        runCatching {
-            val (papers, questions) = api.fetchExams(settings.cloudBaseUrl)
-            val realPapers = papers.filter { it.id !in legacyDemoExamIds }
-            val realPaperIds = realPapers.map { it.id }.toSet()
-            val realQuestions = questions.filter { it.examId in realPaperIds }
-            db.examDao().deleteQuestionsByExamIds(legacyDemoExamIds)
-            db.examDao().deleteExamsByIds(legacyDemoExamIds)
-            if (realPapers.isNotEmpty()) {
-                db.examDao().upsertExams(realPapers)
-                db.examDao().upsertQuestions(realQuestions)
-            }
-        }
+        runCatching { refreshExamsFromCloud() }
 
         prefs.updateLastSync(System.currentTimeMillis())
         return "同步完成：上传 $pushedMistakes 道错题 / ${localStudyStats.size} 天学习档案，拉取最新 ${pulled.mistakes.size} 道错题"
+    }
+
+    suspend fun refreshExamsFromCloud(): Int {
+        val settings = prefs.settingsFlow.first()
+        val (papers, questions) = api.fetchExams(settings.cloudBaseUrl)
+        val realPapers = papers.filter { it.id !in legacyDemoExamIds }
+        val realPaperIds = realPapers.map { it.id }.toSet()
+        val realQuestions = questions.filter { it.examId in realPaperIds }
+        db.examDao().clearAllQuestions()
+        db.examDao().clearAllExams()
+        if (realPapers.isNotEmpty()) {
+            db.examDao().upsertExams(realPapers)
+            db.examDao().upsertQuestions(realQuestions)
+        }
+        return realPapers.size
     }
 }

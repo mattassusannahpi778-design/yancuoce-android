@@ -223,6 +223,7 @@ class UpdateTaxonomyRequest(BaseModel):
 
 
 class ImportExamJsonRequest(BaseModel):
+    id: str | None = None
     title: str
     subject: str = "考研数学"
     year: int = 2025

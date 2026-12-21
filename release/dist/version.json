@@ -1,15 +1,15 @@
 {
-    "versionCode":  7,
-    "versionName":  "1.0.6",
+    "versionCode":  8,
+    "versionName":  "1.0.7",
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
-                      "全面修复KaTeX数学公式渲染：通用陷阱改用KaTeX排版、升级离线虚拟HTTPS资源拦截引擎并自动自愈大模型双重转义与历史脏LaTeX",
-                      "加固后端单管理员唯一性防重种子漏洞与自动清理重复默认账号，注册严格锁定普通用户角色",
-                      "为检查更新按钮新增实时加载态，配合香港服务器优先节点实现毫秒级更新响应"
+                      "修复考研届别规则（2027年12月初试精准显示为28考研，高考保持当年届别）",
+                      "历年真题库新增「按年份套卷 / 按题型分类」双视图刷题与10大章节筛选，选择题全面接入KaTeX公式渲染并展示三级题型归属",
+                      "启动自动静默同步云端42套历年数学真题（1987-2026数二40套 + 2024数一/数三，共913题全含官方答案与解析）"
                   ],
-    "sha256":  "6186036497e3be708e444970612c0cc5f1cf37815016650021c64da3e2305047",
-    "fileSizeBytes":  13307376,
+    "sha256":  "835b1e8878e9c0333c7bc370e9d237d53852b23fb1fb6184e019e592ecc57a2f",
+    "fileSizeBytes":  13323756,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

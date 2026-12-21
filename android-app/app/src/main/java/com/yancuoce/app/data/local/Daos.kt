@@ -94,6 +94,12 @@ interface ExamDao {
 
     @Query("DELETE FROM exam_questions WHERE examId = :examId")
     suspend fun deleteQuestionsByExamId(examId: String)
+
+    @Query("DELETE FROM exam_papers")
+    suspend fun clearAllExams()
+
+    @Query("DELETE FROM exam_questions")
+    suspend fun clearAllQuestions()
 }
 
 @Dao

@@ -74,9 +74,44 @@ fun ExamLibraryScreen(
 ) {
     val palette = LocalEditorialColors.current
     var selectedExam by remember { mutableStateOf<ExamPaperEntity?>(null) }
+    var selectedPatternDeck by remember { mutableStateOf<Pair<String, List<ExamQuestionEntity>>?>(null) }
+    var browseMode by remember { mutableIntStateOf(0) } // 0 = 按年份套卷, 1 = 按题型分类
     var subjectFilter by remember { mutableStateOf("全部") }
+    var chapterFilter by remember { mutableStateOf("全部章节") }
     var showImportDialog by remember { mutableStateOf(false) }
     var pendingDeleteExam by remember { mutableStateOf<ExamPaperEntity?>(null) }
+
+    val examsById = remember(exams) { exams.associateBy { it.id } }
+
+    val activePatternDeck = selectedPatternDeck
+    if (activePatternDeck != null) {
+        val (deckTitle, deckQuestions) = activePatternDeck
+        val virtualPaper = remember(deckTitle) {
+            ExamPaperEntity(
+                id = "pattern-deck",
+                title = deckTitle,
+                subject = "考研数学二",
+                year = 2026,
+                examType = "题型专题",
+                description = "",
+            )
+        }
+        ExamPracticeView(
+            exam = virtualPaper,
+            questions = deckQuestions,
+            examsById = examsById,
+            collectedQuestionIds = remember(collectedMistakes) {
+                collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
+            },
+            isCollecting = isCollecting,
+            onBack = { selectedPatternDeck = null },
+            onCollect = { q, note ->
+                val realExam = examsById[q.examId] ?: virtualPaper
+                onCollectQuestion(q, realExam, note)
+            },
+        )
+        return
+    }
 
     val activeExam = selectedExam
     if (activeExam != null) {
@@ -86,6 +121,7 @@ fun ExamLibraryScreen(
         ExamPracticeView(
             exam = activeExam,
             questions = questions,
+            examsById = examsById,
             collectedQuestionIds = remember(collectedMistakes) {
                 collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
             },
@@ -99,6 +135,27 @@ fun ExamLibraryScreen(
     val subjects = remember(exams) { listOf("全部") + exams.map { it.subject }.distinct() }
     val filteredExams = remember(exams, subjectFilter) {
         if (subjectFilter == "全部") exams else exams.filter { it.subject == subjectFilter }
+    }
+    val filteredExamIds = remember(filteredExams) { filteredExams.map { it.id }.toSet() }
+    val classifiedQuestions = remember(allQuestions, filteredExamIds) {
+        allQuestions.filter { it.examId in filteredExamIds && it.hintPattern.isNotBlank() }
+    }
+    val chapters = remember(classifiedQuestions) {
+        listOf("全部章节") + classifiedQuestions.map { it.hintChapter.ifBlank { "未分章" } }.distinct()
+    }
+    val patternGroups = remember(classifiedQuestions, chapterFilter, examsById) {
+        classifiedQuestions
+            .filter { chapterFilter == "全部章节" || it.hintChapter.ifBlank { "未分章" } == chapterFilter }
+            .groupBy { Triple(it.hintChapter.ifBlank { "未分章" }, it.hintCoreTopic, it.hintPattern) }
+            .entries
+            .map { (key, qs) ->
+                val sortedQs = qs.sortedWith(
+                    compareByDescending<ExamQuestionEntity> { examsById[it.examId]?.year ?: 0 }
+                        .thenBy { it.orderNum }
+                )
+                key to sortedQs
+            }
+            .sortedByDescending { it.second.size }
     }
 
     LazyColumn(
@@ -135,6 +192,35 @@ fun ExamLibraryScreen(
 
         if (exams.isNotEmpty()) {
             item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("按年份套卷 (${filteredExams.size}套)", "按题型分类 (${patternGroups.size}类)").forEachIndexed { idx, label ->
+                        val selected = browseMode == idx
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { browseMode = idx },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) palette.inkPrimary else palette.paperElevated,
+                            border = BorderStroke(1.dp, if (selected) palette.inkPrimary else palette.hairline),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) palette.paperElevated else palette.inkSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(subjects) { subj ->
                         FilterChip(
@@ -154,6 +240,31 @@ fun ExamLibraryScreen(
                                 selectedBorderColor = palette.inkPrimary,
                             ),
                         )
+                    }
+                }
+            }
+            if (browseMode == 1 && chapters.size > 1) {
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(chapters) { ch ->
+                            FilterChip(
+                                selected = chapterFilter == ch,
+                                onClick = { chapterFilter = ch },
+                                label = { Text(ch, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.prussianCobalt,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = palette.paperRecessed,
+                                    labelColor = palette.inkSecondary,
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = chapterFilter == ch,
+                                    borderColor = palette.hairline,
+                                    selectedBorderColor = palette.prussianCobalt,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -211,7 +322,60 @@ fun ExamLibraryScreen(
             }
         }
 
-        items(filteredExams, key = { it.id }) { exam ->
+        if (browseMode == 1 && filteredExams.isNotEmpty()) {
+            items(patternGroups, key = { "${it.first.first}|${it.first.second}|${it.first.third}" }) { (key, qs) ->
+                val (ch, topic, pattern) = key
+                val yearsText = qs.mapNotNull { examsById[it.examId]?.year }.distinct().sortedDescending().take(5).joinToString("·")
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedPatternDeck = "$pattern（共${qs.size}题）" to qs },
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.paperElevated,
+                    border = BorderStroke(1.dp, palette.hairline),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "$ch · $topic",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.prussianCobalt,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = palette.prussianCobaltSoft,
+                            ) {
+                                Text(
+                                    text = "历年 ${qs.size} 题",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.prussianCobalt,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = pattern,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.inkPrimary,
+                        )
+                        if (yearsText.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "考查年份：$yearsText${if (qs.size > 5) " 等" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        } else items(filteredExams, key = { it.id }) { exam ->
             val qCount = allQuestions.count { it.examId == exam.id }
             val collectedInExam = collectedMistakes.count { it.sourceExamId == exam.id }
             Surface(
@@ -326,6 +490,7 @@ fun ExamLibraryScreen(
 private fun ExamPracticeView(
     exam: ExamPaperEntity,
     questions: List<ExamQuestionEntity>,
+    examsById: Map<String, ExamPaperEntity> = emptyMap(),
     collectedQuestionIds: Set<String>,
     isCollecting: Boolean,
     onBack: () -> Unit,
@@ -428,8 +593,9 @@ private fun ExamPracticeView(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
+                    val qSourceYear = examsById[question.examId]?.year ?: exam.year
                     Text(
-                        text = "${exam.year} · ${question.questionType}",
+                        text = "${qSourceYear}年 · 第 ${question.orderNum} 题 · ${question.questionType}",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.prussianCobalt,
                     )
@@ -440,14 +606,10 @@ private fun ExamPracticeView(
                         Spacer(Modifier.height(12.dp))
                         HorizontalDivider(color = palette.hairline)
                         Spacer(Modifier.height(10.dp))
-                        options.forEach { opt ->
-                            Text(
-                                text = opt,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = palette.inkPrimary,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                        }
+                        LatexMathView(
+                            content = options.joinToString("\n\n"),
+                            fontSizePx = 15,
+                        )
                     }
                 }
             }
@@ -479,6 +641,26 @@ private fun ExamPracticeView(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (question.hintPattern.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = palette.prussianCobaltSoft,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                    Text(
+                                        text = "题型归属 · ${question.hintChapter} › ${question.hintCoreTopic}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.prussianCobalt,
+                                    )
+                                    Text(
+                                        text = question.hintPattern,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.inkPrimary,
+                                    )
+                                }
+                            }
+                        }
                         Text("参考答案", style = MaterialTheme.typography.labelLarge, color = palette.jadeMastery)
                         LatexMathView(content = question.answerLatex.ifBlank { "见下方分步解析" }, fontSizePx = 15)
                         if (question.analysisLatex.isNotBlank()) {

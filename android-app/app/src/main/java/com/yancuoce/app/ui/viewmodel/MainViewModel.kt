@@ -63,7 +63,7 @@ data class AchievementItem(
 
 data class DioramaStats(
     val examCategory: String = "考研",
-    val examShortTag: String = "27考研",
+    val examShortTag: String = "28考研",
     val targetSchool: String = "",
     val examTargetDate: String = "2027-12-20",
     val daysRemaining: Int = 364,
@@ -299,6 +299,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshCloudExams() {
+        viewModelScope.launch {
+            runCatching { repo.refreshExamsFromCloud() }
+        }
+    }
+
     fun openPublishedAnnualReport(year: Int) {
         val report = _publishedAnnualReports.value[year]
         if (report != null) {
@@ -366,7 +372,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             LocalDate.of(today.year, 12, 20).let { if (!it.isAfter(today)) it.plusYears(1) else it }
         }
         val daysRemaining = ChronoUnit.DAYS.between(today, targetDate).toInt()
-        val yearTwoDigits = (targetDate.year % 100).toString().padStart(2, '0')
+        // 考研初试在前一年12月、次年9月入学：2027年12月初试 = 28考研；高考在当年6月：2027年6月 = 27高考
+        val cohortYear = if (s.examCategory == "考研" && targetDate.monthValue >= 7) {
+            targetDate.year + 1
+        } else {
+            targetDate.year
+        }
+        val yearTwoDigits = (cohortYear % 100).toString().padStart(2, '0')
         val shortTag = when (s.examCategory) {
             "考研" -> "${yearTwoDigits}考研"
             "高考" -> "${yearTwoDigits}高考"

@@ -147,6 +147,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     LaunchedEffect(settings.isAdmin, settings.authToken) {
         viewModel.checkOtaUpdate(silentIfUpToDate = true)
         viewModel.loadPublishedAnnualReports()
+        viewModel.refreshCloudExams()
         if (settings.isAdmin) {
             viewModel.loadAdminLlmConfig()
         }
