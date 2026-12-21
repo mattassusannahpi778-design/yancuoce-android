@@ -15,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -22,7 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -196,6 +201,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         onToggleTheme = viewModel::toggleTheme,
                         onLogin = viewModel::loginCloud,
                         onRegister = viewModel::registerCloud,
+                        onChangePassword = viewModel::changePassword,
                         onLogout = viewModel::logoutCloud,
                         onSyncNow = viewModel::syncNow,
                         onSaveAdminDualLlm = viewModel::saveAdminDualLlmConfig,
@@ -253,10 +259,22 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
 
     val updateResult = otaCheckResult
     if (updateResult is OtaCheckResult.UpdateAvailable) {
+        val activityContext = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
+        // Automatically launch installer the moment user returns from "Allow Unknown Sources" settings!
+        DisposableEffect(lifecycleOwner, otaDownloadState) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    viewModel.tryResumePendingOtaInstall(activityContext)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
         OtaUpdateDialog(
             checkResult = updateResult,
             downloadState = otaDownloadState,
-            onStartDownload = viewModel::downloadAndInstallOta,
+            onStartDownload = { manifest -> viewModel.downloadAndInstallOta(manifest, activityContext) },
             onDismiss = viewModel::dismissOtaDialog,
         )
     }

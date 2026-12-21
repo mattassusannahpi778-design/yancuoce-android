@@ -135,6 +135,12 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ChangePasswordRequest(BaseModel):
+    old_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+    display_name: str | None = None
+
+
 class OcrRequest(BaseModel):
     image_base64: str
     subject_hint: str = "考研数学"
@@ -378,6 +384,21 @@ async def auth_me(user: User = Depends(get_current_user)):
         "target_exam": user.target_exam,
         "role": user.role,
     }
+
+
+@app.put("/api/v1/auth/password")
+async def change_password(
+    req: ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(req.old_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="原密码不正确")
+    user.password_hash = hash_password(req.new_password)
+    if req.display_name is not None and req.display_name.strip():
+        user.display_name = req.display_name.strip()
+    await db.commit()
+    return {"status": "password_updated", "username": user.username, "display_name": user.display_name}
 
 
 # ---------------------------------------------------------------------------

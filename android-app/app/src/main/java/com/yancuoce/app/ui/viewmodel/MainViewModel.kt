@@ -458,6 +458,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun changePassword(oldPassword: String, newPassword: String, displayName: String? = null) {
+        viewModelScope.launch {
+            try {
+                val msg = repo.api.changePassword(settings.value, oldPassword, newPassword, displayName)
+                _toastMessage.value = msg
+            } catch (e: Exception) {
+                _toastMessage.value = "修改密码失败：${e.message}"
+            }
+        }
+    }
+
     fun logoutCloud() {
         viewModelScope.launch {
             repo.prefs.clearAuth()
@@ -547,16 +558,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadAndInstallOta(manifest: OtaReleaseManifest) {
+    fun downloadAndInstallOta(manifest: OtaReleaseManifest, hostContext: android.content.Context = app) {
+        // If already downloaded & verified, IMMEDIATELY launch installer instead of re-downloading!
+        val currentState = _otaDownloadState.value
+        if (currentState is OtaDownloadState.ReadyToInstall && currentState.apkFile.exists()) {
+            val launched = otaManager.launchApkInstall(hostContext, currentState.apkFile)
+            if (!launched) {
+                _toastMessage.value = "请在系统设置开启「允许安装未知应用」，返回后将自动唤起安装"
+            }
+            return
+        }
         viewModelScope.launch {
             otaManager.downloadAndVerifyApk(app, manifest).collect { state ->
                 _otaDownloadState.value = state
                 if (state is OtaDownloadState.ReadyToInstall) {
-                    val launched = otaManager.launchApkInstall(app, state.apkFile)
+                    val launched = otaManager.launchApkInstall(hostContext, state.apkFile)
                     if (!launched) {
-                        _toastMessage.value = "请先在系统设置中开启“允许安装未知应用”，返回后再次点击安装"
+                        _toastMessage.value = "请在系统设置开启「允许安装未知应用」，返回后将自动唤起安装"
                     }
                 }
+            }
+        }
+    }
+
+    fun tryResumePendingOtaInstall(hostContext: android.content.Context) {
+        val currentState = _otaDownloadState.value
+        if (currentState is OtaDownloadState.ReadyToInstall && currentState.apkFile.exists()) {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+                hostContext.packageManager.canRequestPackageInstalls()
+            ) {
+                otaManager.launchApkInstall(hostContext, currentState.apkFile)
             }
         }
     }

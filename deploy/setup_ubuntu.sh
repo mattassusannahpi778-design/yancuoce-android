@@ -61,4 +61,4 @@ fi
 echo "=== [5/5] Verify health ==="
 sleep 2
 curl -fsS http://127.0.0.1:8000/health && echo ""
-echo "DEPLOY_SUCCESS: http://202.181.24.102:8000"
+echo "DEPLOY_SUCCESS: backend healthy on local port 8000"

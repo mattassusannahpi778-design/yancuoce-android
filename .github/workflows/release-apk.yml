@@ -1,9 +1,6 @@
 name: Build & Publish Signed Android OTA Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       version_name:

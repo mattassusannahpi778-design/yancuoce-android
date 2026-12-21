@@ -1,14 +1,14 @@
 {
-    "versionCode":  3,
-    "versionName":  "1.0.2",
+    "versionCode":  4,
+    "versionName":  "1.0.3",
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
-                      "彻底修复更新后重复弹窗 Bug（消除 version.properties BOM 导致 versionCode 未生效）",
-                      "优化国内 5G 下应用内 OTA 更新：优先走国内加速节点并即时显示连接与下载进度条",
-                      "正式升级为全站 HTTPS 域名直连 (https://acegrad.hk9.ccwu.cc)"
+                      "修复授予安装未知应用权限返回后「再次安装」无响应（现支持返回即自动唤起安装器，不再重复下载）",
+                      "清理所有裸露服务器 IP，统一使用加密 HTTPS 域名 https://acegrad.hk9.ccwu.cc",
+                      "新增账号改密码与昵称修改功能（云端 SQLite 事务安全持久化）"
                   ],
-    "sha256":  "f9e6bc5d7f6d8e05d41138d27968f7be072650c33369c1ca15d8147961dc64df",
+    "sha256":  "8e312985c7fef3e61c26f36731565dcca1351bcf3c4853d693cc1956fac12b54",
     "fileSizeBytes":  12954069,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

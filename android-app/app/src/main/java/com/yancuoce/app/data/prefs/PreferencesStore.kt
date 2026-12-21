@@ -97,11 +97,23 @@ class PreferencesStore(private val context: Context) {
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p: Preferences ->
+        val rawCloudUrl = p[Keys.CLOUD_BASE_URL] ?: BuildConfig.DEFAULT_CLOUD_URL
+        // Auto-migrate any legacy raw IP / loopback URL to the clean HTTPS domain
+        val cleanCloudUrl = if (
+            rawCloudUrl.startsWith("http://127.0.0.1") ||
+            rawCloudUrl.startsWith("http://10.0.2.2") ||
+            rawCloudUrl.startsWith("http://172.") ||
+            rawCloudUrl.startsWith("http://202.")
+        ) {
+            BuildConfig.DEFAULT_CLOUD_URL
+        } else {
+            rawCloudUrl
+        }
         UserSettings(
             themeMode = runCatching {
                 ThemeMode.valueOf(p[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name)
             }.getOrDefault(ThemeMode.LIGHT),
-            cloudBaseUrl = p[Keys.CLOUD_BASE_URL] ?: BuildConfig.DEFAULT_CLOUD_URL,
+            cloudBaseUrl = cleanCloudUrl,
             authToken = p[Keys.AUTH_TOKEN] ?: "",
             username = p[Keys.USERNAME] ?: "",
             displayName = p[Keys.DISPLAY_NAME] ?: "考研行者",

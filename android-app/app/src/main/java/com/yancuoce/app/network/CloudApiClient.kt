@@ -126,6 +126,26 @@ class CloudApiClient {
             parseAuthResponse(respText)
         }
 
+    suspend fun changePassword(
+        settings: UserSettings,
+        oldPassword: String,
+        newPassword: String,
+        displayName: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("old_password", oldPassword)
+            put("new_password", newPassword)
+            if (!displayName.isNullOrBlank()) put("display_name", displayName.trim())
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/auth/password")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .put(body)
+            .build()
+        executeJson(req)
+        "密码已安全更新"
+    }
+
     private fun parseAuthResponse(raw: String): AuthResponse {
         val obj = json.parseToJsonElement(raw).jsonObject
         val user = obj["user"]!!.jsonObject
@@ -765,14 +785,17 @@ class CloudApiClient {
     private fun executeJson(request: Request): String {
         val originalUrl = request.url.toString()
         val prodBase = BuildConfig.DEFAULT_CLOUD_URL.trimEnd('/')
-        val reqToRun = when {
-            originalUrl.startsWith("http://127.0.0.1:8000") ->
-                request.newBuilder().url(originalUrl.replaceFirst("http://127.0.0.1:8000", prodBase)).build()
-            originalUrl.startsWith("http://172.29.30.212:8000") ->
-                request.newBuilder().url(originalUrl.replaceFirst("http://172.29.30.212:8000", prodBase)).build()
-            originalUrl.startsWith("http://202.181.24.102:8000") ->
-                request.newBuilder().url(originalUrl.replaceFirst("http://202.181.24.102:8000", prodBase)).build()
-            else -> request
+        val reqToRun = if (originalUrl.startsWith("http://")) {
+            val hostPortEnd = originalUrl.indexOf('/', startIndex = 7).takeIf { it > 0 } ?: originalUrl.length
+            val restPath = originalUrl.substring(hostPortEnd)
+            val hostPart = originalUrl.substring(7, hostPortEnd)
+            if (hostPart.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+(:\\d+)?$"))) {
+                request.newBuilder().url("$prodBase$restPath").build()
+            } else {
+                request
+            }
+        } else {
+            request
         }
         httpClient.newCall(reqToRun).execute().use { resp ->
             val text = resp.body?.string().orEmpty()

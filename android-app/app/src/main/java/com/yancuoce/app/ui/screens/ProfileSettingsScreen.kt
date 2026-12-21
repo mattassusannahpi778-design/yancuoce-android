@@ -87,6 +87,7 @@ fun ProfileSettingsScreen(
     onToggleTheme: () -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String) -> Unit,
+    onChangePassword: (String, String, String?) -> Unit,
     onLogout: () -> Unit,
     onSyncNow: () -> Unit,
     onSaveAdminDualLlm: (String, String, String, String, String, String, String, String) -> Unit,
@@ -121,6 +122,7 @@ fun ProfileSettingsScreen(
     var analysisThinking by remember(adminLlmConfig.analysisThinkingLevel) { mutableStateOf(adminLlmConfig.analysisThinkingLevel) }
 
     var showAuthDialog by remember { mutableStateOf(false) }
+    var showChangePwdDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf<String?>(null) }
 
     val lastSyncLabel = remember(settings.lastSyncEpochMs) {
@@ -276,8 +278,11 @@ fun ProfileSettingsScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("立即双向同步")
                         }
+                        OutlinedButton(onClick = { showChangePwdDialog = true }, shape = RoundedCornerShape(8.dp)) {
+                            Text("改密码")
+                        }
                         OutlinedButton(onClick = onLogout, shape = RoundedCornerShape(8.dp)) {
-                            Text("退出登录")
+                            Text("退出")
                         }
                     }
                 } else {
@@ -381,6 +386,54 @@ fun ProfileSettingsScreen(
             onDismiss = { showAuthDialog = false },
             onLogin = { acc, pwd -> onLogin(acc, pwd); showAuthDialog = false },
             onRegister = { u, e, p, ex -> onRegister(u, e, p, ex); showAuthDialog = false },
+        )
+    }
+
+    if (showChangePwdDialog) {
+        var oldPwd by remember { mutableStateOf("") }
+        var newPwd by remember { mutableStateOf("") }
+        var nick by remember { mutableStateOf(settings.displayName) }
+        AlertDialog(
+            onDismissRequest = { showChangePwdDialog = false },
+            title = { Text("修改账号密码与昵称") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = nick,
+                        onValueChange = { nick = it },
+                        label = { Text("显示昵称") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = oldPwd,
+                        onValueChange = { oldPwd = it },
+                        label = { Text("原密码") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = newPwd,
+                        onValueChange = { newPwd = it },
+                        label = { Text("新密码（至少 6 位）") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onChangePassword(oldPwd, newPwd, nick)
+                        showChangePwdDialog = false
+                    },
+                    enabled = oldPwd.length >= 6 && newPwd.length >= 6,
+                ) {
+                    Text("确认修改")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChangePwdDialog = false }) { Text("取消") }
+            },
         )
     }
 
