@@ -1,0 +1,681 @@
+package com.yancuoce.app.network
+
+import com.yancuoce.app.data.local.ExamPaperEntity
+import com.yancuoce.app.data.local.ExamQuestionEntity
+import com.yancuoce.app.data.local.MistakeEntity
+import com.yancuoce.app.data.local.TaxonomyNodeEntity
+import com.yancuoce.app.data.prefs.LlmProviderPreset
+import com.yancuoce.app.data.prefs.UserSettings
+import com.yancuoce.app.domain.ClassificationDraft
+import com.yancuoce.app.domain.DiagnosisDraft
+import com.yancuoce.app.domain.TaxonomyEngine
+import com.yancuoce.app.domain.VariantProblemDraft
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+data class AuthResponse(
+    val accessToken: String,
+    val username: String,
+    val displayName: String,
+    val targetExam: String,
+)
+
+data class OcrExtractionResult(
+    val subject: String,
+    val stemLatex: String,
+    val options: List<String>,
+    val diagramNote: String,
+    val usedLiveCloudAi: Boolean,
+)
+
+class CloudApiClient {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private fun Request.Builder.attachLlmHeaders(settings: UserSettings): Request.Builder {
+        if (settings.llmApiKey.isNotBlank()) {
+            header("X-LLM-Api-Key", settings.llmApiKey)
+            header("X-LLM-Base-Url", settings.llmBaseUrl)
+            header("X-LLM-Model", settings.llmModel)
+            header("X-LLM-Vision-Model", settings.llmVisionModel)
+        }
+        return this
+    }
+
+    suspend fun register(
+        cloudBaseUrl: String,
+        username: String,
+        email: String,
+        password: String,
+        targetExam: String,
+    ): AuthResponse = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("username", username)
+            put("email", email)
+            put("password", password)
+            put("display_name", username)
+            put("target_exam", targetExam)
+        }.toString().toRequestBody(jsonMedia)
+
+        val req = Request.Builder()
+            .url("${cloudBaseUrl.trimEnd('/')}/api/v1/auth/register")
+            .post(body)
+            .build()
+        val respText = executeJson(req)
+        parseAuthResponse(respText)
+    }
+
+    suspend fun login(cloudBaseUrl: String, account: String, password: String): AuthResponse =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("account", account)
+                put("password", password)
+            }.toString().toRequestBody(jsonMedia)
+
+            val req = Request.Builder()
+                .url("${cloudBaseUrl.trimEnd('/')}/api/v1/auth/login")
+                .post(body)
+                .build()
+            val respText = executeJson(req)
+            parseAuthResponse(respText)
+        }
+
+    private fun parseAuthResponse(raw: String): AuthResponse {
+        val obj = json.parseToJsonElement(raw).jsonObject
+        val user = obj["user"]!!.jsonObject
+        return AuthResponse(
+            accessToken = obj["access_token"]!!.jsonPrimitive.content,
+            username = user["username"]!!.jsonPrimitive.content,
+            displayName = user["display_name"]?.jsonPrimitive?.contentOrNull ?: user["username"]!!.jsonPrimitive.content,
+            targetExam = user["target_exam"]?.jsonPrimitive?.contentOrNull ?: "考研数学二 + 408",
+        )
+    }
+
+    suspend fun fetchExams(cloudBaseUrl: String): Pair<List<ExamPaperEntity>, List<ExamQuestionEntity>> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${cloudBaseUrl.trimEnd('/')}/api/v1/exams")
+                .get()
+                .build()
+            val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+            val papers = mutableListOf<ExamPaperEntity>()
+            val questions = mutableListOf<ExamQuestionEntity>()
+            for (el in obj["exams"]?.jsonArray ?: JsonArray(emptyList())) {
+                val e = el.jsonObject
+                val examId = e["id"]!!.jsonPrimitive.content
+                papers += ExamPaperEntity(
+                    id = examId,
+                    title = e["title"]!!.jsonPrimitive.content,
+                    subject = e["subject"]!!.jsonPrimitive.content,
+                    year = e["year"]?.jsonPrimitive?.intOrNull ?: 2025,
+                    examType = e["exam_type"]?.jsonPrimitive?.contentOrNull ?: "考研真题",
+                    description = e["description"]?.jsonPrimitive?.contentOrNull ?: "",
+                    version = e["version"]?.jsonPrimitive?.intOrNull ?: 1,
+                )
+                for (qEl in e["questions"]?.jsonArray ?: JsonArray(emptyList())) {
+                    val q = qEl.jsonObject
+                    questions += ExamQuestionEntity(
+                        id = q["id"]!!.jsonPrimitive.content,
+                        examId = examId,
+                        orderNum = q["order_num"]?.jsonPrimitive?.intOrNull ?: 1,
+                        questionType = q["question_type"]?.jsonPrimitive?.contentOrNull ?: "解答题",
+                        stemLatex = q["stem_latex"]!!.jsonPrimitive.content,
+                        optionsJson = q["options"]?.toString() ?: "[]",
+                        answerLatex = q["answer_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                        analysisLatex = q["analysis_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                        hintChapter = q["hint_chapter"]?.jsonPrimitive?.contentOrNull ?: "",
+                        hintCoreTopic = q["hint_core_topic"]?.jsonPrimitive?.contentOrNull ?: "",
+                        hintPattern = q["hint_pattern"]?.jsonPrimitive?.contentOrNull ?: "",
+                    )
+                }
+            }
+            papers to questions
+        }
+
+    suspend fun importMarkdownExamToCloud(
+        cloudBaseUrl: String,
+        title: String,
+        subject: String,
+        year: Int,
+        markdown: String,
+    ): Int = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("title", title)
+            put("subject", subject)
+            put("year", year)
+            put("markdown", markdown)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${cloudBaseUrl.trimEnd('/')}/api/v1/exams/import/markdown")
+            .post(body)
+            .build()
+        val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        obj["question_count"]?.jsonPrimitive?.intOrNull ?: 0
+    }
+
+    /**
+     * Multimodal OCR: calls either direct OpenAI-compatible Vision API (if user selected a direct preset + key)
+     * or YanCuoCe Cloud Backend `/api/v1/ai/ocr`.
+     */
+    suspend fun ocrExtractQuestion(
+        settings: UserSettings,
+        imageBase64: String,
+        subjectHint: String,
+    ): OcrExtractionResult = withContext(Dispatchers.IO) {
+        if (settings.llmPreset != LlmProviderPreset.CLOUD_MANAGED && settings.llmApiKey.isNotBlank()) {
+            val sysPrompt = "你是考研数理与408视觉识题引擎。请将图片中的错题精准还原为 Markdown + KaTeX LaTeX（行内\$...\$，块级\$\$...\$\$），严格返回JSON：{\"subject\":\"...\",\"stem_latex\":\"...\",\"options\":[],\"diagram_note\":\"\"}"
+            val raw = callDirectOpenAiChat(
+                baseUrl = settings.llmBaseUrl,
+                apiKey = settings.llmApiKey,
+                model = settings.llmVisionModel.ifBlank { settings.llmModel },
+                systemPrompt = sysPrompt,
+                userText = "学科提示：$subjectHint，请精准识别题干公式。",
+                imageBase64 = imageBase64,
+            )
+            val parsed = extractJsonObject(raw)
+            return@withContext OcrExtractionResult(
+                subject = parsed["subject"]?.jsonPrimitive?.contentOrNull ?: subjectHint,
+                stemLatex = parsed["stem_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                options = parsed["options"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
+                diagramNote = parsed["diagram_note"]?.jsonPrimitive?.contentOrNull ?: "",
+                usedLiveCloudAi = true,
+            )
+        }
+
+        if (settings.isLoggedIn) {
+            val body = buildJsonObject {
+                put("image_base64", imageBase64)
+                put("subject_hint", subjectHint)
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/ai/ocr")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .attachLlmHeaders(settings)
+                .post(body)
+                .build()
+            val parsed = json.parseToJsonElement(executeJson(req)).jsonObject
+            return@withContext OcrExtractionResult(
+                subject = parsed["subject"]?.jsonPrimitive?.contentOrNull ?: subjectHint,
+                stemLatex = parsed["stem_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                options = parsed["options"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
+                diagramNote = parsed["diagram_note"]?.jsonPrimitive?.contentOrNull ?: "",
+                usedLiveCloudAi = parsed["used_live_llm"]?.jsonPrimitive?.booleanOrNull ?: false,
+            )
+        }
+
+        OcrExtractionResult(
+            subject = subjectHint.ifBlank { "考研数学" },
+            stemLatex = "设区域 \$D = \\{(x,y) \\mid x^2 + y^2 \\le 2x,\\; y \\ge 0\\}\$，计算二重积分 \$I = \\iint_D (x + y)\\,dx\\,dy\$。",
+            options = emptyList(),
+            diagramNote = "离线演示模式已生成示例题干；在「我的 → 云端与模型」登录或填入 Qwen-VL / Gemini API Key 即可实时高精度识图。",
+            usedLiveCloudAi = false,
+        )
+    }
+
+    /**
+     * Calibrated 3-Level Taxonomy Classification via:
+     *  1) Direct OpenAI-compatible LLM (when user chose direct preset + API key), OR
+     *  2) YanCuoCe Cloud Backend `/api/v1/ai/classify-and-collect` (when signed in), OR
+     *  3) Local Calibrated Fallback Engine (always succeeds even offline!).
+     */
+    suspend fun classifyMistakeRemote(
+        settings: UserSettings,
+        subject: String,
+        stemLatex: String,
+        userWrongNote: String,
+        existingNodes: List<TaxonomyNodeEntity>,
+        imageBase64: String? = null,
+    ): ClassificationDraft? = withContext(Dispatchers.IO) {
+        // Direct user API key route
+        if (settings.llmPreset != LlmProviderPreset.CLOUD_MANAGED && settings.llmApiKey.isNotBlank()) {
+            val catalog = buildJsonArray {
+                existingNodes.take(50).forEach { n ->
+                    add(
+                        buildJsonObject {
+                            put("id", n.id)
+                            put("chapter", n.chapter)
+                            put("core_topic", n.coreTopic)
+                            put("specific_pattern", n.specificPattern)
+                            put("trap_summary", n.trapSummary)
+                        }
+                    )
+                }
+            }.toString()
+
+            val sysPrompt = """
+                你是考研命题与错题归类专家。请为用户的【好错题】做粒度精准校准的三级归类，并在已有分类库中做语义查重：
+                - chapter：一级章节（如 高等数学 · 二重积分）
+                - core_topic：二级核心考点（如 极坐标变换与积分区域定限）
+                - specific_pattern：三级精准题型与陷阱（10-24字，绝不泛泛写“二重积分”，也绝不带入具体数字，如 偏心圆极坐标定限与对称区域奇偶性化简）
+                若与已有分类库本质同解法同陷阱，必须复用其 id 填入 matched_existing_pattern_id！
+                严格输出 JSON：
+                {"subject":"","chapter":"","core_topic":"","specific_pattern":"","canonical_signature":"","trap_summary":"","matched_existing_pattern_id":null,"match_confidence":0.9,"error_cause_diagnosis":"","ai_solution_latex":""}
+            """.trimIndent()
+
+            val userPrompt = "学科：$subject\n题干：$stemLatex\n用户错因：$userWrongNote\n已有分类库：$catalog"
+            val raw = callDirectOpenAiChat(
+                baseUrl = settings.llmBaseUrl,
+                apiKey = settings.llmApiKey,
+                model = if (imageBase64 != null) settings.llmVisionModel.ifBlank { settings.llmModel } else settings.llmModel,
+                systemPrompt = sysPrompt,
+                userText = userPrompt,
+                imageBase64 = imageBase64,
+            )
+            val parsed = extractJsonObject(raw)
+            val chapter = parsed["chapter"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val coreTopic = parsed["core_topic"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val specificPattern = parsed["specific_pattern"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val sig = parsed["canonical_signature"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val rawMatchedId = parsed["matched_existing_pattern_id"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() && it != "null" }
+
+            // Safety-net semantic deduplication
+            val finalMatch = if (rawMatchedId != null && existingNodes.any { it.id == rawMatchedId }) {
+                existingNodes.first { it.id == rawMatchedId } to (parsed["match_confidence"]?.jsonPrimitive?.doubleOrNull ?: 0.9)
+            } else {
+                TaxonomyEngine.findBestExistingMatch(chapter, coreTopic, specificPattern, sig, existingNodes)
+            }
+
+            return@withContext ClassificationDraft(
+                subject = parsed["subject"]?.jsonPrimitive?.contentOrNull ?: subject,
+                chapter = finalMatch.first?.chapter ?: chapter.ifBlank { "$subject · 核心专题" },
+                coreTopic = finalMatch.first?.coreTopic ?: coreTopic.ifBlank { "核心考点" },
+                specificPattern = finalMatch.first?.specificPattern ?: specificPattern.ifBlank { "综合解题陷阱" },
+                canonicalSignature = sig,
+                trapSummary = parsed["trap_summary"]?.jsonPrimitive?.contentOrNull ?: "",
+                matchedExistingNodeId = finalMatch.first?.id,
+                matchConfidence = finalMatch.second.coerceAtLeast(0.8),
+                errorCauseDiagnosis = parsed["error_cause_diagnosis"]?.jsonPrimitive?.contentOrNull ?: "",
+                aiSolutionLatex = parsed["ai_solution_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                usedLiveCloudAi = true,
+            )
+        }
+
+        // Cloud Backend Managed route
+        if (settings.isLoggedIn) {
+            val body = buildJsonObject {
+                put("subject", subject)
+                put("stem_latex", stemLatex)
+                put("user_wrong_note", userWrongNote)
+                if (imageBase64 != null) put("image_base64", imageBase64)
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/ai/classify-and-collect")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .attachLlmHeaders(settings)
+                .post(body)
+                .build()
+            val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+            val node = obj["taxonomy_node"]!!.jsonObject
+            val mis = obj["mistake"]!!.jsonObject
+            val alert = obj["recurrence_alert"]!!.jsonObject
+            val chapter = node["chapter"]!!.jsonPrimitive.content
+            val coreTopic = node["core_topic"]!!.jsonPrimitive.content
+            val specificPattern = node["specific_pattern"]!!.jsonPrimitive.content
+            val (localMatch, score) = TaxonomyEngine.findBestExistingMatch(
+                chapter,
+                coreTopic,
+                specificPattern,
+                node["canonical_signature"]?.jsonPrimitive?.contentOrNull ?: "",
+                existingNodes,
+            )
+            return@withContext ClassificationDraft(
+                subject = node["subject"]?.jsonPrimitive?.contentOrNull ?: subject,
+                chapter = localMatch?.chapter ?: chapter,
+                coreTopic = localMatch?.coreTopic ?: coreTopic,
+                specificPattern = localMatch?.specificPattern ?: specificPattern,
+                canonicalSignature = node["canonical_signature"]?.jsonPrimitive?.contentOrNull ?: "",
+                trapSummary = node["trap_summary"]?.jsonPrimitive?.contentOrNull ?: "",
+                matchedExistingNodeId = localMatch?.id,
+                matchConfidence = alert["match_confidence"]?.jsonPrimitive?.doubleOrNull ?: score,
+                errorCauseDiagnosis = mis["error_cause_diagnosis"]?.jsonPrimitive?.contentOrNull ?: "",
+                aiSolutionLatex = mis["ai_solution_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                usedLiveCloudAi = obj["used_live_llm"]?.jsonPrimitive?.booleanOrNull ?: true,
+            )
+        }
+
+        null
+    }
+
+    suspend fun diagnoseRemote(
+        settings: UserSettings,
+        subject: String,
+        stemLatex: String,
+        specificPattern: String,
+        userWrongNote: String,
+    ): DiagnosisDraft? = withContext(Dispatchers.IO) {
+        if (settings.llmPreset != LlmProviderPreset.CLOUD_MANAGED && settings.llmApiKey.isNotBlank()) {
+            val raw = callDirectOpenAiChat(
+                baseUrl = settings.llmBaseUrl,
+                apiKey = settings.llmApiKey,
+                model = settings.llmModel,
+                systemPrompt = "你是考研名师。严格输出JSON：{\"error_cause\":\"\",\"key_trap\":\"\",\"step_by_step_latex\":\"\",\"checklist\":[\"\",\"\",\"\"]}",
+                userText = "学科：$subject\n考点：$specificPattern\n题干：$stemLatex\n用户错因：$userWrongNote",
+            )
+            val parsed = extractJsonObject(raw)
+            return@withContext DiagnosisDraft(
+                errorCause = parsed["error_cause"]?.jsonPrimitive?.contentOrNull ?: "",
+                keyTrap = parsed["key_trap"]?.jsonPrimitive?.contentOrNull ?: "",
+                stepByStepLatex = parsed["step_by_step_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                checklist = parsed["checklist"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
+                usedLiveCloudAi = true,
+            )
+        }
+
+        if (settings.isLoggedIn) {
+            val body = buildJsonObject {
+                put("subject", subject)
+                put("stem_latex", stemLatex)
+                put("specific_pattern", specificPattern)
+                put("user_wrong_note", userWrongNote)
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/ai/diagnose")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .attachLlmHeaders(settings)
+                .post(body)
+                .build()
+            val parsed = json.parseToJsonElement(executeJson(req)).jsonObject
+            return@withContext DiagnosisDraft(
+                errorCause = parsed["error_cause"]?.jsonPrimitive?.contentOrNull ?: "",
+                keyTrap = parsed["key_trap"]?.jsonPrimitive?.contentOrNull ?: "",
+                stepByStepLatex = parsed["step_by_step_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                checklist = parsed["checklist"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
+                usedLiveCloudAi = parsed["used_live_llm"]?.jsonPrimitive?.booleanOrNull ?: true,
+            )
+        }
+        null
+    }
+
+    suspend fun generateVariantRemote(
+        settings: UserSettings,
+        subject: String,
+        stemLatex: String,
+        chapter: String,
+        coreTopic: String,
+        specificPattern: String,
+    ): VariantProblemDraft? = withContext(Dispatchers.IO) {
+        if (settings.llmPreset != LlmProviderPreset.CLOUD_MANAGED && settings.llmApiKey.isNotBlank()) {
+            val raw = callDirectOpenAiChat(
+                baseUrl = settings.llmBaseUrl,
+                apiKey = settings.llmApiKey,
+                model = settings.llmModel,
+                systemPrompt = "你是考研命题组专家。基于三级考点命制一道全新同构变式巩固题，严格输出JSON：{\"stem_latex\":\"\",\"answer_latex\":\"\",\"analysis_latex\":\"\",\"target_pattern\":\"\"}",
+                userText = "学科：$subject\n三级考点：$chapter -> $coreTopic -> $specificPattern\n原题：$stemLatex",
+            )
+            val parsed = extractJsonObject(raw)
+            return@withContext VariantProblemDraft(
+                stemLatex = parsed["stem_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                answerLatex = parsed["answer_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                analysisLatex = parsed["analysis_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                targetPattern = parsed["target_pattern"]?.jsonPrimitive?.contentOrNull ?: specificPattern,
+                usedLiveCloudAi = true,
+            )
+        }
+
+        if (settings.isLoggedIn) {
+            val body = buildJsonObject {
+                put("subject", subject)
+                put("stem_latex", stemLatex)
+                put("chapter", chapter)
+                put("core_topic", coreTopic)
+                put("specific_pattern", specificPattern)
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/ai/variant")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .attachLlmHeaders(settings)
+                .post(body)
+                .build()
+            val parsed = json.parseToJsonElement(executeJson(req)).jsonObject
+            return@withContext VariantProblemDraft(
+                stemLatex = parsed["stem_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                answerLatex = parsed["answer_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                analysisLatex = parsed["analysis_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                targetPattern = parsed["target_pattern"]?.jsonPrimitive?.contentOrNull ?: specificPattern,
+                usedLiveCloudAi = parsed["used_live_llm"]?.jsonPrimitive?.booleanOrNull ?: true,
+            )
+        }
+        null
+    }
+
+    suspend fun pushSync(
+        settings: UserSettings,
+        nodes: List<TaxonomyNodeEntity>,
+        mistakes: List<MistakeEntity>,
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put(
+                "taxonomy_nodes",
+                buildJsonArray {
+                    nodes.forEach { n ->
+                        add(
+                            buildJsonObject {
+                                put("id", n.id)
+                                put("subject", n.subject)
+                                put("chapter", n.chapter)
+                                put("core_topic", n.coreTopic)
+                                put("specific_pattern", n.specificPattern)
+                                put("canonical_signature", n.canonicalSignature)
+                                put("trap_summary", n.trapSummary)
+                                put("mistake_count", n.mistakeCount)
+                                if (n.mergedIntoId != null) put("merged_into_id", n.mergedIntoId)
+                                put("deleted", n.deleted)
+                            }
+                        )
+                    }
+                }
+            )
+            put(
+                "mistakes",
+                buildJsonArray {
+                    mistakes.forEach { m ->
+                        add(
+                            buildJsonObject {
+                                put("id", m.id)
+                                put("source_type", m.sourceType)
+                                if (m.sourceExamId != null) put("source_exam_id", m.sourceExamId)
+                                if (m.sourceQuestionId != null) put("source_question_id", m.sourceQuestionId)
+                                put("subject", m.subject)
+                                put("stem_latex", m.stemLatex)
+                                put("user_wrong_note", m.userWrongNote)
+                                put("correct_answer_latex", m.correctAnswerLatex)
+                                put("ai_solution_latex", m.aiSolutionLatex)
+                                put("error_cause_diagnosis", m.errorCauseDiagnosis)
+                                put("taxonomy_node_id", m.taxonomyNodeId)
+                                put("chapter", m.chapter)
+                                put("core_topic", m.coreTopic)
+                                put("specific_pattern", m.specificPattern)
+                                put("is_recurring_flag", m.isRecurringFlag)
+                                put("recurrence_count_snapshot", m.recurrenceCountSnapshot)
+                                put("fsrs_stability", m.fsrsStability)
+                                put("fsrs_difficulty", m.fsrsDifficulty)
+                                put("fsrs_reps", m.fsrsReps)
+                                put("fsrs_lapses", m.fsrsLapses)
+                                put("mastery_level", m.masteryLevel)
+                                put("wrong_count", m.wrongCount)
+                                put("deleted", m.deleted)
+                            }
+                        )
+                    }
+                }
+            )
+        }.toString().toRequestBody(jsonMedia)
+
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/sync/push")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .post(body)
+            .build()
+        val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        (obj["upserted_nodes"]?.jsonPrimitive?.intOrNull ?: 0) to
+            (obj["upserted_mistakes"]?.jsonPrimitive?.intOrNull ?: 0)
+    }
+
+    suspend fun pullSync(settings: UserSettings): Pair<List<TaxonomyNodeEntity>, List<MistakeEntity>> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/sync/pull")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+            val nodes = (obj["taxonomy_nodes"]?.jsonArray ?: JsonArray(emptyList())).map { el ->
+                val n = el.jsonObject
+                TaxonomyNodeEntity(
+                    id = n["id"]!!.jsonPrimitive.content,
+                    subject = n["subject"]?.jsonPrimitive?.contentOrNull ?: "考研数学",
+                    chapter = n["chapter"]?.jsonPrimitive?.contentOrNull ?: "",
+                    coreTopic = n["core_topic"]?.jsonPrimitive?.contentOrNull ?: "",
+                    specificPattern = n["specific_pattern"]?.jsonPrimitive?.contentOrNull ?: "",
+                    canonicalSignature = n["canonical_signature"]?.jsonPrimitive?.contentOrNull ?: "",
+                    trapSummary = n["trap_summary"]?.jsonPrimitive?.contentOrNull ?: "",
+                    mistakeCount = n["mistake_count"]?.jsonPrimitive?.intOrNull ?: 1,
+                    mergedIntoId = n["merged_into_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" },
+                    deleted = n["deleted"]?.jsonPrimitive?.booleanOrNull ?: false,
+                )
+            }
+            val mistakes = (obj["mistakes"]?.jsonArray ?: JsonArray(emptyList())).map { el ->
+                val m = el.jsonObject
+                MistakeEntity(
+                    id = m["id"]!!.jsonPrimitive.content,
+                    sourceType = m["source_type"]?.jsonPrimitive?.contentOrNull ?: "exam",
+                    sourceExamId = m["source_exam_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" },
+                    sourceQuestionId = m["source_question_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" },
+                    subject = m["subject"]?.jsonPrimitive?.contentOrNull ?: "考研数学",
+                    stemLatex = m["stem_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                    optionsJson = m["options"]?.toString() ?: "[]",
+                    userWrongNote = m["user_wrong_note"]?.jsonPrimitive?.contentOrNull ?: "",
+                    correctAnswerLatex = m["correct_answer_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                    aiSolutionLatex = m["ai_solution_latex"]?.jsonPrimitive?.contentOrNull ?: "",
+                    errorCauseDiagnosis = m["error_cause_diagnosis"]?.jsonPrimitive?.contentOrNull ?: "",
+                    taxonomyNodeId = m["taxonomy_node_id"]?.jsonPrimitive?.contentOrNull ?: "",
+                    chapter = m["chapter"]?.jsonPrimitive?.contentOrNull ?: "",
+                    coreTopic = m["core_topic"]?.jsonPrimitive?.contentOrNull ?: "",
+                    specificPattern = m["specific_pattern"]?.jsonPrimitive?.contentOrNull ?: "",
+                    isRecurringFlag = m["is_recurring_flag"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    recurrenceCountSnapshot = m["recurrence_count_snapshot"]?.jsonPrimitive?.intOrNull ?: 1,
+                    fsrsStability = m["fsrs_stability"]?.jsonPrimitive?.doubleOrNull ?: 1.0,
+                    fsrsDifficulty = m["fsrs_difficulty"]?.jsonPrimitive?.doubleOrNull ?: 5.0,
+                    fsrsReps = m["fsrs_reps"]?.jsonPrimitive?.intOrNull ?: 0,
+                    fsrsLapses = m["fsrs_lapses"]?.jsonPrimitive?.intOrNull ?: 0,
+                    masteryLevel = m["mastery_level"]?.jsonPrimitive?.doubleOrNull ?: 0.15,
+                    wrongCount = m["wrong_count"]?.jsonPrimitive?.intOrNull ?: 1,
+                    deleted = m["deleted"]?.jsonPrimitive?.booleanOrNull ?: false,
+                )
+            }
+            nodes to mistakes
+        }
+
+    private fun callDirectOpenAiChat(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        userText: String,
+        imageBase64: String? = null,
+    ): String {
+        val payload = buildJsonObject {
+            put("model", model)
+            put("temperature", 0.2)
+            put(
+                "messages",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("role", "system")
+                            put("content", systemPrompt)
+                        }
+                    )
+                    if (imageBase64 != null) {
+                        add(
+                            buildJsonObject {
+                                put("role", "user")
+                                put(
+                                    "content",
+                                    buildJsonArray {
+                                        add(buildJsonObject { put("type", "text"); put("text", userText) })
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject {
+                                                        put("url", "data:image/jpeg;base64,$imageBase64")
+                                                    }
+                                                )
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                        )
+                    } else {
+                        add(
+                            buildJsonObject {
+                                put("role", "user")
+                                put("content", userText)
+                            }
+                        )
+                    }
+                }
+            )
+        }.toString().toRequestBody(jsonMedia)
+
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/chat/completions")
+            .header("Authorization", "Bearer $apiKey")
+            .post(payload)
+            .build()
+        val rawResp = executeJson(req)
+        val root = json.parseToJsonElement(rawResp).jsonObject
+        return root["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
+    }
+
+    private fun extractJsonObject(raw: String): JsonObject {
+        val trimmed = raw.trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        val slice = if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+        return json.parseToJsonElement(slice).jsonObject
+    }
+
+    private fun executeJson(request: Request): String {
+        httpClient.newCall(request).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("请求失败 (${resp.code}): ${text.take(180)}")
+            }
+            return text
+        }
+    }
+}

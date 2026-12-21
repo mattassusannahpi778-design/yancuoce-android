@@ -1,0 +1,5 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes *Annotation*
+-keep class kotlinx.serialization.** { *; }
+-keep class com.yancuoce.app.data.** { *; }
+-keep class com.yancuoce.app.network.** { *; }

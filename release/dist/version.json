@@ -1,0 +1,19 @@
+{
+    "versionCode":  1,
+    "versionName":  "1.0.0",
+    "releaseDate":  "2026-12-21",
+    "mandatory":  false,
+    "changelog":  [
+                      "研错策 v1.0.0 首发正式版：考研真题演练与拍题裁切识图",
+                      "云端多模态 AI 三级精准考点归类 + 同类再错自动警戒与并排对比复盘",
+                      "离线 KaTeX 数学公式排版 + FSRS-4.5 间隔重复 + PDF 打印卷 + AES-256 加密备份",
+                      "GitHub Releases + 国内加速镜像自动 OTA 更新"
+                  ],
+    "sha256":  "2c21cb9f4860cb4460873aba224af6b67a65af5629a2156b9245195e8d1ae61e",
+    "fileSizeBytes":  12904749,
+    "downloadUrls":  [
+                         "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
+                         "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
+                         "https://gh-proxy.com/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk"
+                     ]
+}

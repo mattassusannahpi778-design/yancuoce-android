@@ -1,0 +1,149 @@
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import AsyncGenerator
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .config import settings
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    display_name: Mapped[str] = mapped_column(String(64), default="")
+    target_exam: Mapped[str] = mapped_column(String(64), default="考研数学二 + 408")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TaxonomyNode(Base):
+    """Calibrated 3-level knowledge taxonomy: Chapter -> Core Topic -> Specific Pattern & Trap."""
+
+    __tablename__ = "taxonomy_nodes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(64), index=True)
+    chapter: Mapped[str] = mapped_column(String(128))
+    core_topic: Mapped[str] = mapped_column(String(128))
+    specific_pattern: Mapped[str] = mapped_column(String(256))
+    canonical_signature: Mapped[str] = mapped_column(Text, default="")
+    trap_summary: Mapped[str] = mapped_column(Text, default="")
+    mistake_count: Mapped[int] = mapped_column(Integer, default=0)
+    merged_into_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Mistake(Base):
+    __tablename__ = "mistakes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    source_type: Mapped[str] = mapped_column(String(32), default="exam")  # exam | camera | manual
+    source_exam_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_question_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    subject: Mapped[str] = mapped_column(String(64), index=True)
+    stem_latex: Mapped[str] = mapped_column(Text)
+    options_json: Mapped[str] = mapped_column(Text, default="[]")
+    image_base64: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_wrong_note: Mapped[str] = mapped_column(Text, default="")
+    correct_answer_latex: Mapped[str] = mapped_column(Text, default="")
+    ai_solution_latex: Mapped[str] = mapped_column(Text, default="")
+    error_cause_diagnosis: Mapped[str] = mapped_column(Text, default="")
+
+    taxonomy_node_id: Mapped[str] = mapped_column(String(64), ForeignKey("taxonomy_nodes.id"), index=True)
+    chapter: Mapped[str] = mapped_column(String(128))
+    core_topic: Mapped[str] = mapped_column(String(128))
+    specific_pattern: Mapped[str] = mapped_column(String(256))
+
+    is_recurring_flag: Mapped[bool] = mapped_column(Boolean, default=False)
+    recurrence_count_snapshot: Mapped[int] = mapped_column(Integer, default=1)
+
+    # FSRS scheduling fields
+    fsrs_stability: Mapped[float] = mapped_column(Float, default=1.0)
+    fsrs_difficulty: Mapped[float] = mapped_column(Float, default=5.0)
+    fsrs_reps: Mapped[int] = mapped_column(Integer, default=0)
+    fsrs_lapses: Mapped[int] = mapped_column(Integer, default=0)
+    mastery_level: Mapped[float] = mapped_column(Float, default=0.15)
+    wrong_count: Mapped[int] = mapped_column(Integer, default=1)
+    next_review_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ExamPaper(Base):
+    __tablename__ = "exam_papers"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(256))
+    subject: Mapped[str] = mapped_column(String(64), index=True)
+    year: Mapped[int] = mapped_column(Integer, index=True)
+    exam_type: Mapped[str] = mapped_column(String(64), default="考研真题")
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ExamQuestion(Base):
+    __tablename__ = "exam_questions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    exam_id: Mapped[str] = mapped_column(String(64), ForeignKey("exam_papers.id"), index=True)
+    order_num: Mapped[int] = mapped_column(Integer, default=1)
+    question_type: Mapped[str] = mapped_column(String(32), default="解答题")
+    stem_latex: Mapped[str] = mapped_column(Text)
+    options_json: Mapped[str] = mapped_column(Text, default="[]")
+    answer_latex: Mapped[str] = mapped_column(Text, default="")
+    analysis_latex: Mapped[str] = mapped_column(Text, default="")
+    hint_chapter: Mapped[str] = mapped_column(String(128), default="")
+    hint_core_topic: Mapped[str] = mapped_column(String(128), default="")
+    hint_pattern: Mapped[str] = mapped_column(String(256), default="")
+
+
+class ReviewLog(Base):
+    __tablename__ = "review_logs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    mistake_id: Mapped[str] = mapped_column(String(64), ForeignKey("mistakes.id"), index=True)
+    rating: Mapped[int] = mapped_column(Integer)  # 1=Again, 2=Hard, 3=Good, 4=Easy
+    time_spent_sec: Mapped[int] = mapped_column(Integer, default=60)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+def build_engine(db_path: str | None = None):
+    target = Path(db_path or settings.db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return create_async_engine(f"sqlite+aiosqlite:///{target.as_posix()}", echo=False)
+
+
+engine = build_engine()
+AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+
+async def init_db(target_engine=None) -> None:
+    eng = target_engine or engine
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    async with AsyncSessionLocal() as session:
+        yield session

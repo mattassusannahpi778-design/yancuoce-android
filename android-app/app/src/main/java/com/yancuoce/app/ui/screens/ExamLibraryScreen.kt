@@ -1,0 +1,501 @@
+package com.yancuoce.app.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.yancuoce.app.data.local.ExamPaperEntity
+import com.yancuoce.app.data.local.ExamQuestionEntity
+import com.yancuoce.app.data.local.MistakeEntity
+import com.yancuoce.app.ui.components.LatexMathView
+import com.yancuoce.app.ui.components.SealStampCollectButton
+import com.yancuoce.app.ui.theme.LocalEditorialColors
+import kotlinx.serialization.json.Json
+
+@Composable
+fun ExamLibraryScreen(
+    exams: List<ExamPaperEntity>,
+    allQuestions: List<ExamQuestionEntity>,
+    collectedMistakes: List<MistakeEntity>,
+    isCollecting: Boolean,
+    onCollectQuestion: (ExamQuestionEntity, ExamPaperEntity, String) -> Unit,
+    onImportMarkdown: (String, String, Int, String) -> Unit,
+) {
+    val palette = LocalEditorialColors.current
+    var selectedExam by remember { mutableStateOf<ExamPaperEntity?>(null) }
+    var subjectFilter by remember { mutableStateOf("全部") }
+    var showImportDialog by remember { mutableStateOf(false) }
+
+    val activeExam = selectedExam
+    if (activeExam != null) {
+        val questions = remember(allQuestions, activeExam.id) {
+            allQuestions.filter { it.examId == activeExam.id }.sortedBy { it.orderNum }
+        }
+        ExamPracticeView(
+            exam = activeExam,
+            questions = questions,
+            collectedQuestionIds = remember(collectedMistakes) {
+                collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
+            },
+            isCollecting = isCollecting,
+            onBack = { selectedExam = null },
+            onCollect = { q, note -> onCollectQuestion(q, activeExam, note) },
+        )
+        return
+    }
+
+    val subjects = remember(exams) { listOf("全部") + exams.map { it.subject }.distinct() }
+    val filteredExams = remember(exams, subjectFilter) {
+        if (subjectFilter == "全部") exams else exams.filter { it.subject == subjectFilter }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.paperCanvas),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("真题演练库", style = MaterialTheme.typography.headlineMedium, color = palette.inkPrimary)
+                    Text(
+                        "刷真题时点击「认定好错题」即时触发 AI 精准三级归类",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showImportDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, palette.prussianCobalt),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = palette.prussianCobalt, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("导入真题", color = palette.prussianCobalt, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(subjects) { subj ->
+                    FilterChip(
+                        selected = subjectFilter == subj,
+                        onClick = { subjectFilter = subj },
+                        label = { Text(subj, style = MaterialTheme.typography.labelMedium) },
+                    )
+                }
+            }
+        }
+
+        items(filteredExams, key = { it.id }) { exam ->
+            val qCount = allQuestions.count { it.examId == exam.id }
+            val collectedInExam = collectedMistakes.count { it.sourceExamId == exam.id }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedExam = exam },
+                shape = RoundedCornerShape(14.dp),
+                color = palette.paperElevated,
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = palette.prussianCobaltSoft,
+                            ) {
+                                Text(
+                                    text = "${exam.year}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.prussianCobalt,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = palette.paperRecessed,
+                            ) {
+                                Text(
+                                    text = exam.subject,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "共 $qCount 题 · 已藏 $collectedInExam 错题",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (collectedInExam > 0) palette.sealVermilion else palette.inkMuted,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = exam.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.inkPrimary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = exam.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkSecondary,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showImportDialog) {
+        ImportExamMarkdownDialog(
+            onDismiss = { showImportDialog = false },
+            onConfirm = { title, subj, year, md ->
+                onImportMarkdown(title, subj, year, md)
+                showImportDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun ExamPracticeView(
+    exam: ExamPaperEntity,
+    questions: List<ExamQuestionEntity>,
+    collectedQuestionIds: Set<String>,
+    isCollecting: Boolean,
+    onBack: () -> Unit,
+    onCollect: (ExamQuestionEntity, String) -> Unit,
+) {
+    val palette = LocalEditorialColors.current
+    var currentIndex by remember { mutableIntStateOf(0) }
+    var showSolution by remember(currentIndex) { mutableStateOf(false) }
+    var wrongNote by remember(currentIndex) { mutableStateOf("") }
+
+    val question = questions.getOrNull(currentIndex)
+    val options = remember(question?.optionsJson) {
+        runCatching {
+            Json.decodeFromString<List<String>>(question?.optionsJson ?: "[]")
+        }.getOrDefault(emptyList())
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.paperCanvas),
+    ) {
+        // Editorial Practice Top Bar
+        Surface(
+            color = palette.paperElevated,
+            border = BorderStroke(1.dp, palette.hairline),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回真题列表", tint = palette.inkPrimary)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(exam.title, style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary, maxLines = 1)
+                    Text(
+                        "第 ${currentIndex + 1} / ${questions.size} 题  ·  ${question?.questionType.orEmpty()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkSecondary,
+                    )
+                }
+            }
+        }
+
+        if (question == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("本试卷暂无题目", color = palette.inkSecondary)
+            }
+            return
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Question Strip Switcher
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(questions.indices.toList()) { idx ->
+                    val q = questions[idx]
+                    val isCurrent = idx == currentIndex
+                    val isDone = q.id in collectedQuestionIds
+                    Surface(
+                        onClick = { currentIndex = idx },
+                        shape = RoundedCornerShape(6.dp),
+                        color = when {
+                            isCurrent -> palette.prussianCobalt
+                            isDone -> palette.sealVermilionSoft
+                            else -> palette.paperElevated
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDone) palette.sealVermilion else palette.hairline,
+                        ),
+                    ) {
+                        Text(
+                            text = "第 ${idx + 1} 题",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                isCurrent -> Color.White
+                                isDone -> palette.sealVermilion
+                                else -> palette.inkPrimary
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            // Question Sheet
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = palette.paperElevated,
+                border = BorderStroke(1.dp, palette.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "${exam.year} · ${question.questionType}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.prussianCobalt,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LatexMathView(content = question.stemLatex, fontSizePx = 16)
+
+                    if (options.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = palette.hairline)
+                        Spacer(Modifier.height(10.dp))
+                        options.forEach { opt ->
+                            Text(
+                                text = opt,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.inkPrimary,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Toggle Official Answer & Analysis
+            OutlinedButton(
+                onClick = { showSolution = !showSolution },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, palette.hairline),
+            ) {
+                Icon(
+                    imageVector = if (showSolution) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = null,
+                    tint = palette.inkPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (showSolution) "收起参考答案与解析" else "核对答案与标准解析",
+                    color = palette.inkPrimary,
+                )
+            }
+
+            AnimatedVisibility(visible = showSolution) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.paperRecessed,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("参考答案", style = MaterialTheme.typography.labelLarge, color = palette.jadeMastery)
+                        LatexMathView(content = question.answerLatex.ifBlank { "见下方分步解析" }, fontSizePx = 15)
+                        if (question.analysisLatex.isNotBlank()) {
+                            HorizontalDivider(color = palette.hairline)
+                            Text("标准解析", style = MaterialTheme.typography.labelLarge, color = palette.prussianCobalt)
+                            LatexMathView(content = question.analysisLatex, fontSizePx = 14)
+                        }
+                    }
+                }
+            }
+
+            // Personal Mistake Reflection Note + Seal-Stamp Collect CTA
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = palette.paperElevated,
+                border = BorderStroke(1.dp, palette.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "觉得这道题极具复盘价值？",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.inkPrimary,
+                    )
+                    OutlinedTextField(
+                        value = wrongNote,
+                        onValueChange = { wrongNote = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("随手记下你的失误点（可选，将辅助 AI 更精准诊断）") },
+                        placeholder = { Text("例如：极坐标上限错写成常数 2 / 忘了雅可比因子 r / PV 互斥锁放早了") },
+                        minLines = 2,
+                    )
+                    SealStampCollectButton(
+                        isLoading = isCollecting,
+                        alreadyCollected = question.id in collectedQuestionIds,
+                        onClick = { onCollect(question, wrongNote) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                OutlinedButton(
+                    onClick = { if (currentIndex > 0) currentIndex-- },
+                    enabled = currentIndex > 0,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("上一题")
+                }
+                Button(
+                    onClick = { if (currentIndex < questions.lastIndex) currentIndex++ },
+                    enabled = currentIndex < questions.lastIndex,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.prussianCobalt),
+                ) {
+                    Text("下一题")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportExamMarkdownDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, Int, String) -> Unit,
+) {
+    var title by remember { mutableStateOf("2025 考研数学二模拟精选卷") }
+    var subject by remember { mutableStateOf("考研数学") }
+    var yearText by remember { mutableStateOf("2025") }
+    var markdown by remember {
+        mutableStateOf(
+            """
+            ## 第1题 [解答题]
+            计算二重积分 ${'$'}I = \iint_D x\sqrt{x^2+y^2}\,dx\,dy${'$'}，其中 ${'$'}D = \{(x,y)\mid x^2+y^2 \le 4x\}${'$'}。
+            **答案**：${'$'}\frac{512}{15}${'$'}
+            **解析**：偏心圆极坐标定限 ${'$'}0 \le r \le 4\cos\theta${'$'}，注意雅可比因子 ${'$'}r${'$'}。
+            """.trimIndent()
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("导入真题卷（Markdown / LaTeX）") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("试卷标题") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = subject,
+                        onValueChange = { subject = it },
+                        label = { Text("学科") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    OutlinedTextField(
+                        value = yearText,
+                        onValueChange = { yearText = it },
+                        label = { Text("年份") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f),
+                    )
+                }
+                OutlinedTextField(
+                    value = markdown,
+                    onValueChange = { markdown = it },
+                    label = { Text("真题内容（使用 ## 第N题 分隔）") },
+                    minLines = 6,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(title, subject, yearText.toIntOrNull() ?: 2025, markdown) }) {
+                Text("确认导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}

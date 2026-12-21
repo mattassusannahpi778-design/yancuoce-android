@@ -1,0 +1,16 @@
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+*.iml
+
+# Keystore & Secrets (NEVER commit signing keys!)
+release/keystore/
+backend/.env
+backend/data/
+backend/__pycache__/
+backend/.pytest_cache/
+*.pyc
+
+release/dist/*.apk

@@ -1,0 +1,102 @@
+name: Build & Publish Signed Android OTA Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Release versionName (e.g. 1.0.1)"
+        required: true
+      version_code:
+        description: "Release versionCode (integer > previous)"
+        required: true
+      changelog:
+        description: "Changelog summary"
+        required: false
+        default: "功能优化与错题归类体验升级"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.4.1"
+
+      - name: Decode Release Keystore from Secrets
+        run: |
+          mkdir -p release/keystore
+          echo "${{ secrets.YANCUOCE_KEYSTORE_BASE64 }}" | base64 --decode > release/keystore/yancuoce-release.jks
+
+      - name: Update version.properties if workflow_dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          cat > android-app/version.properties <<EOF
+          VERSION_CODE=${{ inputs.version_code }}
+          VERSION_NAME=${{ inputs.version_name }}
+          OTA_MANIFEST_URL=https://github.com/${{ github.repository }}/releases/latest/download/version.json
+          EOF
+
+      - name: Run Unit Tests & Assemble Signed Release APK
+        working-directory: android-app
+        env:
+          YANCUOCE_KEYSTORE_PATH: ${{ github.workspace }}/release/keystore/yancuoce-release.jks
+          YANCUOCE_KEYSTORE_PASSWORD: ${{ secrets.YANCUOCE_KEYSTORE_PASSWORD }}
+          YANCUOCE_KEY_ALIAS: ${{ secrets.YANCUOCE_KEY_ALIAS }}
+          YANCUOCE_KEY_PASSWORD: ${{ secrets.YANCUOCE_KEY_PASSWORD }}
+        run: |
+          gradle testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Generate SHA-256 & OTA version.json Manifest
+        run: |
+          mkdir -p release/dist
+          cp android-app/app/build/outputs/apk/release/app-release.apk release/dist/yancuoce-release.apk
+          SHA=$(sha256sum release/dist/yancuoce-release.apk | awk '{print $1}')
+          SIZE=$(stat -c%s release/dist/yancuoce-release.apk)
+          VCODE=$(grep '^VERSION_CODE=' android-app/version.properties | cut -d= -f2)
+          VNAME=$(grep '^VERSION_NAME=' android-app/version.properties | cut -d= -f2)
+          DATE=$(date -u +%Y-%m-%d)
+          APK_URL="https://github.com/${{ github.repository }}/releases/latest/download/yancuoce-release.apk"
+          cat > release/dist/version.json <<EOF
+          {
+            "versionCode": ${VCODE},
+            "versionName": "${VNAME}",
+            "releaseDate": "${DATE}",
+            "mandatory": false,
+            "changelog": [
+              "${{ inputs.changelog || '常规功能升级与错题归类体验优化' }}"
+            ],
+            "sha256": "${SHA}",
+            "fileSizeBytes": ${SIZE},
+            "downloadUrls": [
+              "${APK_URL}",
+              "https://ghfast.top/${APK_URL}",
+              "https://gh-proxy.com/${APK_URL}"
+            ]
+          }
+          EOF
+
+      - name: Publish to GitHub Releases (Users' phones auto-pull latest APK)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version_name) || github.ref_name }}
+          name: "研错策 v${{ inputs.version_name || github.ref_name }}"
+          make_latest: true
+          files: |
+            release/dist/yancuoce-release.apk
+            release/dist/version.json
