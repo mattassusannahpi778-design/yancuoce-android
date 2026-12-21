@@ -4,12 +4,12 @@
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
+                      "正式接入香港云端服务器 (202.181.24.102:8000)，手机 4G/5G 随时免代理直连",
                       "新增强制账号登录与管理员云端双模型热切换控制台（含自动拉取模型列表与五档思考强度）",
                       "重构悬浮丝滑双键底栏（反馈预留页 + 极简专注工作台）",
-                      "新增 Gemini 原生多模态识图与原题配图精准自动裁切提取",
-                      "修复无相机设备降级与 Android 9 WebView 原生层闪退"
+                      "新增 Gemini 原生多模态识图与原题配图精准自动裁切提取，修复相机降级与 Android 9 闪退"
                   ],
-    "sha256":  "a2b753c9353d1aee62ae0a2fae591596a5dd07e226a3e271aa17dcdbcb49ce1f",
+    "sha256":  "5064fb4f1367e6d895f1f874778da68b00e68dee69890e888da6e70fa35bc245",
     "fileSizeBytes":  12954065,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

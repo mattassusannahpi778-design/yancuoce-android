@@ -764,13 +764,13 @@ class CloudApiClient {
 
     private fun executeJson(request: Request): String {
         val originalUrl = request.url.toString()
-        val reqToRun = if (originalUrl.startsWith("http://127.0.0.1:8000")) {
-            // Auto-upgrade legacy loopback URL to reachable host LAN URL so emulator/phone never drops when ADB exits
-            request.newBuilder()
-                .url(originalUrl.replaceFirst("http://127.0.0.1:8000", BuildConfig.DEFAULT_CLOUD_URL.trimEnd('/')))
-                .build()
-        } else {
-            request
+        val prodBase = BuildConfig.DEFAULT_CLOUD_URL.trimEnd('/')
+        val reqToRun = when {
+            originalUrl.startsWith("http://127.0.0.1:8000") ->
+                request.newBuilder().url(originalUrl.replaceFirst("http://127.0.0.1:8000", prodBase)).build()
+            originalUrl.startsWith("http://172.29.30.212:8000") ->
+                request.newBuilder().url(originalUrl.replaceFirst("http://172.29.30.212:8000", prodBase)).build()
+            else -> request
         }
         httpClient.newCall(reqToRun).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
