@@ -1,16 +1,15 @@
 {
-    "versionCode":  2,
-    "versionName":  "1.0.1",
+    "versionCode":  3,
+    "versionName":  "1.0.2",
     "releaseDate":  "2026-12-21",
     "mandatory":  false,
     "changelog":  [
-                      "正式接入香港云端服务器 (202.181.24.102:8000)，手机 4G/5G 随时免代理直连",
-                      "新增强制账号登录与管理员云端双模型热切换控制台（含自动拉取模型列表与五档思考强度）",
-                      "重构悬浮丝滑双键底栏（反馈预留页 + 极简专注工作台）",
-                      "新增 Gemini 原生多模态识图与原题配图精准自动裁切提取，修复相机降级与 Android 9 闪退"
+                      "彻底修复更新后重复弹窗 Bug（消除 version.properties BOM 导致 versionCode 未生效）",
+                      "优化国内 5G 下应用内 OTA 更新：优先走国内加速节点并即时显示连接与下载进度条",
+                      "正式升级为全站 HTTPS 域名直连 (https://acegrad.hk9.ccwu.cc)"
                   ],
-    "sha256":  "5064fb4f1367e6d895f1f874778da68b00e68dee69890e888da6e70fa35bc245",
-    "fileSizeBytes":  12954065,
+    "sha256":  "f9e6bc5d7f6d8e05d41138d27968f7be072650c33369c1ca15d8147961dc64df",
+    "fileSizeBytes":  12954069,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

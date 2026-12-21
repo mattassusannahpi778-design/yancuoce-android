@@ -52,13 +52,10 @@ if (-not $AutoConfirm) {
     }
 }
 
-# 1. Write updated version.properties
+# 1. Write updated version.properties (STRICT UTF-8 WITHOUT BOM so Java Properties reads VERSION_CODE cleanly!)
 $manifestUrl = "https://github.com/$GithubRepo/releases/latest/download/version.json"
-@(
-    "VERSION_CODE=$VersionCode"
-    "VERSION_NAME=$VersionName"
-    "OTA_MANIFEST_URL=$manifestUrl"
-) | Set-Content -Path $VersionPropsPath -Encoding UTF8
+$propsContent = "VERSION_CODE=$VersionCode`nVERSION_NAME=$VersionName`nOTA_MANIFEST_URL=$manifestUrl`n"
+[System.IO.File]::WriteAllText($VersionPropsPath, $propsContent, (New-Object System.Text.UTF8Encoding($false)))
 
 # 2. Build Signed Release APK
 if (-not $SkipGradleBuild) {
@@ -84,10 +81,19 @@ if (-not (Test-Path $BuiltApk)) {
     throw "未找到构建产物: $BuiltApk"
 }
 
-# 3. Copy to release/dist and compute SHA-256
+# 3. Copy to release/dist, verify actual APK versionCode via aapt2, and compute SHA-256
 New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
 $DistApk = Join-Path $DistDir "yancuoce-release.apk"
 Copy-Item $BuiltApk $DistApk -Force
+
+$aapt2 = "C:\Users\lyx\AppData\Local\Android\Sdk\build-tools\36.0.0\aapt2.exe"
+if (Test-Path $aapt2) {
+    $badging = (& $aapt2 dump badging $DistApk | Select-String 'package:' | Select-Object -First 1).ToString()
+    if ($badging -notmatch "versionCode='$VersionCode'") {
+        throw "APK versionCode 校验失败！期望 $VersionCode，实际: $badging"
+    }
+    Write-Host "[2/4] aapt2 校验通过: $badging" -ForegroundColor Green
+}
 
 $sha256 = (Get-FileHash -Path $DistApk -Algorithm SHA256).Hash.ToLower()
 $fileSize = (Get-Item $DistApk).Length

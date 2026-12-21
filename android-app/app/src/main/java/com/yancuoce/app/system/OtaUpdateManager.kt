@@ -40,6 +40,7 @@ sealed interface OtaCheckResult {
 }
 
 sealed interface OtaDownloadState {
+    data class Connecting(val mirrorHost: String) : OtaDownloadState
     data class Downloading(val progress: Float, val downloadedBytes: Long, val totalBytes: Long, val mirrorHost: String) : OtaDownloadState
     data object VerifyingChecksum : OtaDownloadState
     data class ReadyToInstall(val apkFile: File) : OtaDownloadState
@@ -57,8 +58,8 @@ sealed interface OtaDownloadState {
 class OtaUpdateManager {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -70,13 +71,16 @@ class OtaUpdateManager {
     fun buildCandidateUrls(primaryUrl: String, cloudBaseUrl: String): List<String> {
         val candidates = mutableListOf<String>()
         val clean = primaryUrl.trim()
+        val cleanCloud = cloudBaseUrl.trim().trimEnd('/')
         if (clean.isNotBlank()) {
-            candidates += clean
+            // Try fast domestic mirrors & GitHub primary
             if (clean.startsWith("https://github.com/")) {
+                candidates += clean
                 domesticMirrors.forEach { prefix -> candidates += "$prefix$clean" }
+            } else {
+                candidates += clean
             }
         }
-        val cleanCloud = cloudBaseUrl.trim().trimEnd('/')
         if (cleanCloud.isNotBlank()) {
             candidates += "$cleanCloud/api/v1/ota/latest"
         }
@@ -123,7 +127,8 @@ class OtaUpdateManager {
 
         val urlsToTry = manifest.downloadUrls.flatMap { raw ->
             if (raw.startsWith("https://github.com/")) {
-                listOf(raw) + domesticMirrors.map { "$it$raw" }
+                // On Mainland China 5G, try fast domestic mirror first, then direct GitHub
+                domesticMirrors.map { "$it$raw" } + listOf(raw)
             } else {
                 listOf(raw)
             }
@@ -140,6 +145,7 @@ class OtaUpdateManager {
         for (url in urlsToTry) {
             try {
                 val host = runCatching { Uri.parse(url).host ?: url }.getOrDefault(url)
+                emit(OtaDownloadState.Connecting(host))
                 val req = Request.Builder().url(url).get().build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {

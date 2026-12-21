@@ -11,13 +11,15 @@ plugins {
 val versionPropsFile = rootProject.file("version.properties")
 val versionProps = Properties().apply {
     if (versionPropsFile.exists()) {
-        versionPropsFile.inputStream().use { load(it) }
+        // Strip UTF-8 BOM if present so VERSION_CODE is never misread
+        val cleanText = versionPropsFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+        load(cleanText.reader())
     }
 }
-val appVersionCode = (versionProps.getProperty("VERSION_CODE") ?: "1").toInt()
-val appVersionName = versionProps.getProperty("VERSION_NAME") ?: "1.0.0"
-val otaManifestUrl = versionProps.getProperty("OTA_MANIFEST_URL")
-    ?: "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/version.json"
+val appVersionCode = (versionProps.getProperty("VERSION_CODE") ?: "1").trim().toInt()
+val appVersionName = (versionProps.getProperty("VERSION_NAME") ?: "1.0.0").trim()
+val otaManifestUrl = (versionProps.getProperty("OTA_MANIFEST_URL")
+    ?: "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/version.json").trim()
 
 android {
     namespace = "com.yancuoce.app"
@@ -36,7 +38,7 @@ android {
             useSupportLibrary = true
         }
 
-        buildConfigField("String", "DEFAULT_CLOUD_URL", "\"http://202.181.24.102:8000\"")
+        buildConfigField("String", "DEFAULT_CLOUD_URL", "\"https://acegrad.hk9.ccwu.cc\"")
         buildConfigField("String", "OTA_MANIFEST_URL", "\"$otaManifestUrl\"")
     }
 

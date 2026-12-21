@@ -700,15 +700,20 @@ fun OtaUpdateDialog(
                     Text("• $line", style = MaterialTheme.typography.bodySmall, color = palette.inkPrimary)
                 }
                 when (downloadState) {
+                    is OtaDownloadState.Connecting -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("正在连接加速节点 ${downloadState.mirrorHost}…", style = MaterialTheme.typography.labelSmall, color = palette.prussianCobalt)
+                    }
                     is OtaDownloadState.Downloading -> {
                         LinearProgressIndicator(progress = { downloadState.progress }, modifier = Modifier.fillMaxWidth())
-                        Text("正在拉取更新包 (${(downloadState.progress * 100).toInt()}%)…", style = MaterialTheme.typography.labelSmall)
+                        Text("正在从 ${downloadState.mirrorHost} 拉取更新包 (${(downloadState.progress * 100).toInt()}%)…", style = MaterialTheme.typography.labelSmall)
                     }
                     is OtaDownloadState.VerifyingChecksum -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text("正在校验 SHA-256 完整性…", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
                     }
                     is OtaDownloadState.ReadyToInstall -> {
-                        Text("校验通过，已唤起安装器。", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
+                        Text("校验通过，已唤起系统安装器。", style = MaterialTheme.typography.labelSmall, color = palette.jadeMastery)
                     }
                     is OtaDownloadState.Error -> {
                         Text(downloadState.message, style = MaterialTheme.typography.bodySmall, color = palette.sealVermilion)
@@ -720,9 +725,18 @@ fun OtaUpdateDialog(
         confirmButton = {
             Button(
                 onClick = { onStartDownload(manifest) },
-                enabled = downloadState !is OtaDownloadState.Downloading && downloadState !is OtaDownloadState.VerifyingChecksum,
+                enabled = downloadState !is OtaDownloadState.Connecting &&
+                    downloadState !is OtaDownloadState.Downloading &&
+                    downloadState !is OtaDownloadState.VerifyingChecksum,
             ) {
-                Text(if (downloadState is OtaDownloadState.ReadyToInstall) "再次安装" else "立即更新")
+                Text(
+                    when (downloadState) {
+                        is OtaDownloadState.Connecting -> "连接中…"
+                        is OtaDownloadState.Downloading -> "下载中…"
+                        is OtaDownloadState.ReadyToInstall -> "再次安装"
+                        else -> "立即更新"
+                    }
+                )
             }
         },
         dismissButton = {

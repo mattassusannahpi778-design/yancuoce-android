@@ -770,6 +770,8 @@ class CloudApiClient {
                 request.newBuilder().url(originalUrl.replaceFirst("http://127.0.0.1:8000", prodBase)).build()
             originalUrl.startsWith("http://172.29.30.212:8000") ->
                 request.newBuilder().url(originalUrl.replaceFirst("http://172.29.30.212:8000", prodBase)).build()
+            originalUrl.startsWith("http://202.181.24.102:8000") ->
+                request.newBuilder().url(originalUrl.replaceFirst("http://202.181.24.102:8000", prodBase)).build()
             else -> request
         }
         httpClient.newCall(reqToRun).execute().use { resp ->
