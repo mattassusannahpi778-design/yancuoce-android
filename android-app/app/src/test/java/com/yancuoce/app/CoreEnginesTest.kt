@@ -100,5 +100,17 @@ class CoreEnginesTest {
 
         val normal = "偏心圆边界 \$x^2+y^2=2x\$ 转极坐标为 \$r=2\\cos\\theta\$"
         assertEquals(normal, normalizeLatexForKatex(normal))
+
+        // Prose \\ line breaks become real newlines while matrix \\ row breaks stay untouched!
+        val proseAndMatrix = "条件如下： \\\\ ① \$A = \\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}\$ \\\\ 综上选 C。"
+        val cleaned = normalizeLatexForKatex(proseAndMatrix)
+        assertFalse(cleaned.contains("条件如下： \\\\"))
+        assertTrue(cleaned.contains("1 & 0 \\\\ 0 & 1"))
+        assertTrue(cleaned.contains("\n"))
+
+        // Bare math answer without $ gets wrapped automatically
+        assertEquals("\$-\\frac{1}{\\pi}\$", normalizeLatexForKatex("-\\frac{1}{\\pi}"))
+        // Unbalanced $ gets healed
+        assertEquals("\$\\frac{1}{72}\$", normalizeLatexForKatex("\\frac{1}{72}\$"))
     }
 }

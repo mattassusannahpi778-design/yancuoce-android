@@ -131,6 +131,7 @@ async def lifespan(_: FastAPI):
     async with AsyncSessionLocal() as db:
         await seed_exam_papers(db)
         await seed_default_admin(db)
+        await sync_static_exam_images(db)
     yield
 
 
@@ -594,6 +595,7 @@ async def list_exams(subject: str | None = None, db: AsyncSession = Depends(get_
                         "hint_chapter": q.hint_chapter,
                         "hint_core_topic": q.hint_core_topic,
                         "hint_pattern": q.hint_pattern,
+                        "image_url": q.image_url or "",
                     }
                     for q in qs
                 ],
@@ -648,6 +650,91 @@ async def delete_exam_paper(
     await db.execute(delete(ExamPaper).where(ExamPaper.id == exam_id))
     await db.commit()
     return {"status": "deleted", "exam_id": exam_id}
+
+
+_STATIC_EXAM_IMAGES_DIR = Path(__file__).resolve().parent / "static_exam_images"
+
+
+async def sync_static_exam_images(db: AsyncSession) -> None:
+    """Auto-link bundled authentic PDF diagram PNGs (`math2-2017-q6.png`) to matching exam questions."""
+    if not _STATIC_EXAM_IMAGES_DIR.exists():
+        return
+    subj_map = {"math1": "考研数学一", "math2": "考研数学二", "math3": "考研数学三"}
+    pngs = list(_STATIC_EXAM_IMAGES_DIR.glob("*.png"))
+    if not pngs:
+        return
+    papers = (await db.execute(select(ExamPaper))).scalars().all()
+    paper_lookup = {(p.subject, p.year): p.id for p in papers}
+    updated = False
+    for p in pngs:
+        parts = p.stem.split("-")
+        if len(parts) != 3 or not parts[2].startswith("q"):
+            continue
+        subj = subj_map.get(parts[0])
+        if not subj:
+            continue
+        try:
+            yr = int(parts[1])
+            qnum = int(parts[2][1:])
+        except ValueError:
+            continue
+        eid = paper_lookup.get((subj, yr))
+        if not eid:
+            continue
+        qrow = (
+            await db.execute(
+                select(ExamQuestion).where(ExamQuestion.exam_id == eid, ExamQuestion.order_num == qnum)
+            )
+        ).scalar_one_or_none()
+        url = f"/api/v1/exams/images/{p.name}"
+        if qrow is not None and qrow.image_url != url:
+            qrow.image_url = url
+            updated = True
+    if updated:
+        await db.commit()
+
+
+def _exam_images_dir() -> Path:
+    db_parent = Path(settings.db_path).resolve().parent
+    d = db_parent / "exam_images"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@app.post("/api/v1/exams/images/{filename}")
+async def upload_exam_image(
+    filename: str,
+    file: UploadFile = File(...),
+    admin: User = Depends(require_admin),
+):
+    safe = Path(filename).name
+    if not safe.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        raise HTTPException(status_code=400, detail="仅支持 png/jpg/webp 配图")
+    data = await file.read()
+    if not data or len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="图片为空或超过 5MB")
+    target = _exam_images_dir() / safe
+    target.write_bytes(data)
+    return {"image_url": f"/api/v1/exams/images/{safe}", "size": len(data)}
+
+
+@app.get("/api/v1/exams/images/{filename}")
+async def get_exam_image(filename: str):
+    safe = Path(filename).name
+    target = _exam_images_dir() / safe
+    if not target.exists() or not target.is_file():
+        fallback = _STATIC_EXAM_IMAGES_DIR / safe
+        if fallback.exists() and fallback.is_file():
+            target = fallback
+        else:
+            raise HTTPException(status_code=404, detail="真题配图不存在")
+    ext = target.suffix.lower()
+    mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+    return FileResponse(
+        path=str(target),
+        media_type=mime,
+        headers={"Cache-Control": "public, max-age=31536000"},
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -332,6 +332,7 @@ async def persist_imported_exam(db: AsyncSession, payload: dict[str, Any]) -> Ex
                 hint_chapter=q.get("hint_chapter", ""),
                 hint_core_topic=q.get("hint_core_topic", ""),
                 hint_pattern=q.get("hint_pattern", ""),
+                image_url=q.get("image_url", ""),
             )
         )
     await db.commit()

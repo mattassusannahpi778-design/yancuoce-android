@@ -1,15 +1,15 @@
 {
-    "versionCode":  8,
-    "versionName":  "1.0.7",
-    "releaseDate":  "2026-12-21",
+    "versionCode":  9,
+    "versionName":  "1.0.8",
+    "releaseDate":  "2026-12-22",
     "mandatory":  false,
     "changelog":  [
-                      "修复考研届别规则（2027年12月初试精准显示为28考研，高考保持当年届别）",
-                      "历年真题库新增「按年份套卷 / 按题型分类」双视图刷题与10大章节筛选，选择题全面接入KaTeX公式渲染并展示三级题型归属",
-                      "启动自动静默同步云端42套历年数学真题（1987-2026数二40套 + 2024数一/数三，共913题全含官方答案与解析）"
+                      "彻底根治选择题选项横向挤压变形与拥挤问题：重构KaTeX离线渲染器为JS实测动态高度+禁用宽视口缩放，选择题升级为独立徽章卡片排版",
+                      "全量清洗913道真题中误写在公式外的双反斜杠换行、裸公式与未闭合美元符，同步升级前端实时自愈引擎",
+                      "从原真题PDF精准裁切提取全部17幅高清原题示意图（支持点击放大），并为拍照录题新增白底扫描增强引擎，精准保留408/电路/机械/数学复杂原图"
                   ],
-    "sha256":  "835b1e8878e9c0333c7bc370e9d237d53852b23fb1fb6184e019e592ecc57a2f",
-    "fileSizeBytes":  13323756,
+    "sha256":  "7bdade0420a7419bc6c1b950908c72ad9e58968b364c00dbfbc9128a471dd639",
+    "fileSizeBytes":  13340144,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

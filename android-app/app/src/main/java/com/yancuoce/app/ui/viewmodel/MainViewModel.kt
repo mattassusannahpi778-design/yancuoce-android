@@ -675,7 +675,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     append(res.stemLatex.trim())
                     if (res.options.isNotEmpty() && !res.stemLatex.contains("A.")) {
                         append("\n\n")
-                        append(res.options.joinToString("   "))
+                        append(res.options.joinToString("\n"))
                     }
                 }
                 val diagramBmp = withContext(Dispatchers.IO) {
@@ -708,7 +708,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val w = ((xmax + padX) - x).coerceIn(1, source.width - x)
         val h = ((ymax + padY) - y).coerceIn(1, source.height - y)
         if (w < 24 || h < 24) return null
-        return runCatching { Bitmap.createBitmap(source, x, y, w, h) }.getOrNull()
+        val rawCrop = runCatching { Bitmap.createBitmap(source, x, y, w, h) }.getOrNull() ?: return null
+        return enhanceDiagramScan(rawCrop)
+    }
+
+    /**
+     * Clean textbook-scan enhancer for cropped 408 / circuit / mechanical / math diagrams:
+     * lifts dull gray/yellow paper shadows cleanly toward crisp white while preserving every
+     * dark line, resistor symbol, circuit label, and colored highlight with zero AI hallucination.
+     */
+    private fun enhanceDiagramScan(src: Bitmap): Bitmap {
+        return runCatching {
+            val w = src.width
+            val h = src.height
+            val pixels = IntArray(w * h)
+            src.getPixels(pixels, 0, w, 0, 0, w, h)
+            // Sample luminance distribution to detect paper background level
+            val hist = IntArray(256)
+            for (i in pixels.indices step 3) {
+                val c = pixels[i]
+                val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+                hist[lum.coerceIn(0, 255)]++
+            }
+            val totalSamples = (pixels.size + 2) / 3
+            var acc = 0
+            var whitePoint = 225
+            for (v in 255 downTo 140) {
+                acc += hist[v]
+                if (acc >= totalSamples * 0.15) {
+                    whitePoint = v.coerceIn(155, 240)
+                    break
+                }
+            }
+            val blackPoint = 30f
+            val span = (whitePoint - blackPoint).coerceAtLeast(60f)
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                val a = (c ushr 24) and 0xFF
+                var r = (((c shr 16) and 0xFF) - blackPoint) / span * 255f
+                var g = (((c shr 8) and 0xFF) - blackPoint) / span * 255f
+                var b = ((c and 0xFF) - blackPoint) / span * 255f
+                // Soft paper-whitening for bright neutral pixels
+                if (r > 228f && g > 228f && b > 228f) {
+                    r = 255f; g = 255f; b = 255f
+                }
+                val ri = r.toInt().coerceIn(0, 255)
+                val gi = g.toInt().coerceIn(0, 255)
+                val bi = b.toInt().coerceIn(0, 255)
+                pixels[i] = (a shl 24) or (ri shl 16) or (gi shl 8) or bi
+            }
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixels, 0, w, 0, 0, w, h)
+            }
+        }.getOrDefault(src)
     }
 
     fun submitFsrsReview(mistakeId: String, rating: Int) {

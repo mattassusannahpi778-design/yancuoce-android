@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,11 +53,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.ui.components.LatexMathView
+import com.yancuoce.app.ui.components.LatexOptionsView
 import com.yancuoce.app.ui.components.SealStampCollectButton
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 import kotlinx.serialization.json.Json
@@ -66,6 +70,7 @@ fun ExamLibraryScreen(
     exams: List<ExamPaperEntity>,
     allQuestions: List<ExamQuestionEntity>,
     collectedMistakes: List<MistakeEntity>,
+    cloudBaseUrl: String = "",
     isAdmin: Boolean,
     isCollecting: Boolean,
     onCollectQuestion: (ExamQuestionEntity, ExamPaperEntity, String) -> Unit,
@@ -100,6 +105,7 @@ fun ExamLibraryScreen(
             exam = virtualPaper,
             questions = deckQuestions,
             examsById = examsById,
+            cloudBaseUrl = cloudBaseUrl,
             collectedQuestionIds = remember(collectedMistakes) {
                 collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
             },
@@ -122,6 +128,7 @@ fun ExamLibraryScreen(
             exam = activeExam,
             questions = questions,
             examsById = examsById,
+            cloudBaseUrl = cloudBaseUrl,
             collectedQuestionIds = remember(collectedMistakes) {
                 collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
             },
@@ -491,6 +498,7 @@ private fun ExamPracticeView(
     exam: ExamPaperEntity,
     questions: List<ExamQuestionEntity>,
     examsById: Map<String, ExamPaperEntity> = emptyMap(),
+    cloudBaseUrl: String = "",
     collectedQuestionIds: Set<String>,
     isCollecting: Boolean,
     onBack: () -> Unit,
@@ -500,6 +508,7 @@ private fun ExamPracticeView(
     var currentIndex by remember { mutableIntStateOf(0) }
     var showSolution by remember(currentIndex) { mutableStateOf(false) }
     var wrongNote by remember(currentIndex) { mutableStateOf("") }
+    var zoomImageUrl by remember { mutableStateOf<String?>(null) }
 
     val question = questions.getOrNull(currentIndex)
     val options = remember(question?.optionsJson) {
@@ -600,16 +609,55 @@ private fun ExamPracticeView(
                         color = palette.prussianCobalt,
                     )
                     Spacer(Modifier.height(10.dp))
-                    LatexMathView(content = question.stemLatex, fontSizePx = 16)
+                    key(question.id) {
+                        LatexMathView(content = question.stemLatex, fontSizePx = 16)
+                    }
+
+                    if (question.imageUrl.isNotBlank()) {
+                        val fullImgUrl = remember(question.imageUrl, cloudBaseUrl) {
+                            if (question.imageUrl.startsWith("http")) question.imageUrl
+                            else "${cloudBaseUrl.trimEnd('/')}${question.imageUrl}"
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { zoomImageUrl = fullImgUrl },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                AsyncImage(
+                                    model = fullImgUrl,
+                                    contentDescription = "原题配图（点击放大）",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(190.dp),
+                                )
+                                Text(
+                                    text = "原题示意图 · 点击查看大图",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkMuted,
+                                )
+                            }
+                        }
+                    }
 
                     if (options.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
                         HorizontalDivider(color = palette.hairline)
-                        Spacer(Modifier.height(10.dp))
-                        LatexMathView(
-                            content = options.joinToString("\n\n"),
-                            fontSizePx = 15,
-                        )
+                        Spacer(Modifier.height(12.dp))
+                        key(question.id) {
+                            LatexOptionsView(
+                                options = options,
+                                fontSizePx = 15,
+                            )
+                        }
                     }
                 }
             }
@@ -662,11 +710,15 @@ private fun ExamPracticeView(
                             }
                         }
                         Text("参考答案", style = MaterialTheme.typography.labelLarge, color = palette.jadeMastery)
-                        LatexMathView(content = question.answerLatex.ifBlank { "见下方分步解析" }, fontSizePx = 15)
+                        key(question.id, showSolution) {
+                            LatexMathView(content = question.answerLatex.ifBlank { "见下方分步解析" }, fontSizePx = 15)
+                        }
                         if (question.analysisLatex.isNotBlank()) {
                             HorizontalDivider(color = palette.hairline)
                             Text("标准解析", style = MaterialTheme.typography.labelLarge, color = palette.prussianCobalt)
-                            LatexMathView(content = question.analysisLatex, fontSizePx = 14)
+                            key(question.id, showSolution) {
+                                LatexMathView(content = question.analysisLatex, fontSizePx = 14)
+                            }
                         }
                     }
                 }
@@ -723,6 +775,33 @@ private fun ExamPracticeView(
                 }
             }
         }
+    }
+
+    zoomImageUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = { zoomImageUrl = null },
+            title = { Text("原题配图预览") },
+            text = {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = "放大原题配图",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .padding(8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { zoomImageUrl = null }) { Text("关闭") }
+            },
+        )
     }
 }
 

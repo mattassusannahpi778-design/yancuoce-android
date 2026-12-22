@@ -217,6 +217,7 @@ fun WorkspaceHubScreen(
                     exams = exams,
                     allQuestions = allQuestions,
                     collectedMistakes = mistakes,
+                    cloudBaseUrl = settings.cloudBaseUrl,
                     isAdmin = settings.isAdmin,
                     isCollecting = isCollecting,
                     onCollectQuestion = onCollectExamQuestion,

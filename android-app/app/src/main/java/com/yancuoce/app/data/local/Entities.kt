@@ -90,6 +90,7 @@ data class ExamQuestionEntity(
     val hintChapter: String = "",
     val hintCoreTopic: String = "",
     val hintPattern: String = "",
+    val imageUrl: String = "",
 )
 
 @Serializable

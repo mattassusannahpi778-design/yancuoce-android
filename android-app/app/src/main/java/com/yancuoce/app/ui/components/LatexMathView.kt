@@ -2,26 +2,40 @@ package com.yancuoce.app.ui.components
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 
 /**
  * Offline publication-grade KaTeX LaTeX renderer backed by local `assets/katex/`.
- * Serves KaTeX JS/CSS/WOFF2 fonts over a virtual HTTPS origin (`https://katex.local/katex/...`)
- * via `WebViewClient.shouldInterceptRequest` so Android 9..16 WebViews never block `file://` fonts
- * or scripts, and auto-heals over-escaped LaTeX (`\\frac`, `\\iint`, `\$...\$`) before rendering.
+ *
+ * Key engineering guarantees:
+ *  1. Serves KaTeX JS/CSS/WOFF2 fonts over virtual HTTPS (`https://katex.local/katex/`) so
+ *     Android 9..16 WebViews never block local fonts or scripts.
+ *  2. Measures exact post-KaTeX rendered DOM height via `@JavascriptInterface` + ResizeObserver
+ *     and sets explicit `Modifier.height(measuredHeightDp)` with `useWideViewPort = false` and
+ *     `loadWithOverviewMode = false` — 100% eliminating horizontal squishing/stretching!
+ *  3. Auto-heals prose `\\` line breaks, `\underline{\quad}`, bare LaTeX answers, unbalanced `$`,
+ *     and over-escaped LaTeX commands without touching matrix/cases `\\` row breaks.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -45,86 +59,134 @@ fun LatexMathView(
     val html = remember(content, textHex, accentHex, codeBgHex, fontSizePx, maxHeightPx) {
         val normalized = normalizeLatexForKatex(content)
         val escaped = escapeHtmlKeepingMath(normalized)
-        val overflowStyle = if (maxHeightPx != null) {
-            "max-height:${maxHeightPx}px; overflow:hidden;"
-        } else {
-            "overflow-x:auto;"
-        }
-        """
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-          <link rel="stylesheet" href="https://katex.local/katex/katex.min.css" />
-          <script src="https://katex.local/katex/katex.min.js"></script>
-          <script src="https://katex.local/katex/auto-render.min.js"></script>
-          <style>
-            * { box-sizing: border-box; }
-            html, body {
-              margin: 0;
-              padding: 0;
-              background: transparent;
-              color: $textHex;
-              font-family: -apple-system, "Noto Sans SC", "PingFang SC", sans-serif;
-              font-size: ${fontSizePx}px;
-              line-height: 1.65;
-              word-break: break-word;
-              $overflowStyle
-            }
-            strong { color: $accentHex; font-weight: 600; }
-            code {
-              background: $codeBgHex;
-              padding: 1px 5px;
-              border-radius: 4px;
-              font-family: ui-monospace, SFMono-Regular, monospace;
-              font-size: 0.9em;
-            }
-            .katex-display {
-              margin: 8px 0 !important;
-              overflow-x: auto;
-              overflow-y: hidden;
-              padding: 2px 0;
-            }
-            .katex { font-size: 1.05em; }
-          </style>
-        </head>
-        <body>
-          <div id="math-root">$escaped</div>
-          <script>
-            (function() {
-              function doRender() {
-                var root = document.getElementById("math-root");
-                if (root && typeof renderMathInElement === "function" && !root.dataset.rendered) {
-                  root.dataset.rendered = "1";
-                  renderMathInElement(root, {
-                    delimiters: [
-                      {left: "$$", right: "$$", display: true},
-                      {left: "$", right: "$", display: false},
-                      {left: "\\(", right: "\\)", display: false},
-                      {left: "\\[", right: "\\]", display: true}
-                    ],
-                    throwOnError: false,
-                    strict: false
-                  });
+        buildKatexHtml(
+            bodyHtml = """<div id="math-root">$escaped</div>""",
+            textHex = textHex,
+            accentHex = accentHex,
+            codeBgHex = codeBgHex,
+            cardBgHex = codeBgHex,
+            borderHex = "#DDD6C8",
+            fontSizePx = fontSizePx,
+            maxHeightPx = maxHeightPx,
+        )
+    }
+
+    val estimatedInitialDp = remember(content, fontSizePx, maxHeightPx) {
+        val lines = (content.count { it == '\n' } + 1 + (content.length / 26)).coerceIn(1, 24)
+        val est = (lines * (fontSizePx * 1.65f)).toInt().coerceAtLeast(32)
+        if (maxHeightPx != null) est.coerceAtMost(maxHeightPx) else est
+    }
+
+    LatexWebViewHost(
+        html = html,
+        initialHeightDp = estimatedInitialDp,
+        maxHeightDp = maxHeightPx,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Editorial card-styled multiple-choice options renderer (`(A)` .. `(D)`).
+ * Renders all options inside ONE crisp KaTeX WebView with clean flex cards, letter badges,
+ * generous spacing, and exact dynamic height — zero squishing or crowding.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LatexOptionsView(
+    options: List<String>,
+    modifier: Modifier = Modifier,
+    fontSizePx: Int = 15,
+) {
+    if (options.isEmpty()) return
+    val palette = LocalEditorialColors.current
+    val textHex = remember(palette.inkPrimary) {
+        String.format("#%06X", 0xFFFFFF and palette.inkPrimary.toArgb())
+    }
+    val accentHex = remember(palette.prussianCobalt) {
+        String.format("#%06X", 0xFFFFFF and palette.prussianCobalt.toArgb())
+    }
+    val codeBgHex = remember(palette.paperRecessed) {
+        String.format("#%06X", 0xFFFFFF and palette.paperRecessed.toArgb())
+    }
+    val borderHex = remember(palette.hairline) {
+        String.format("#%06X", 0xFFFFFF and palette.hairline.toArgb())
+    }
+
+    val html = remember(options, textHex, accentHex, codeBgHex, borderHex, fontSizePx) {
+        val cardsHtml = options.mapIndexed { idx, rawOpt ->
+            val fallbackLetter = ('A' + idx).toString()
+            val trimmed = rawOpt.trim()
+            val match = Regex("""^[\(（]?\s*([A-Da-d])\s*[\)）\.、．]?\s*(.*)$""", RegexOption.DOT_MATCHES_ALL)
+                .find(trimmed)
+            val letter = match?.groupValues?.get(1)?.uppercase() ?: fallbackLetter
+            val bodyRaw = match?.groupValues?.get(2)?.trim().takeIf { !it.isNullOrBlank() } ?: trimmed
+            val normalized = normalizeLatexForKatex(bodyRaw)
+            val escaped = escapeHtmlKeepingMath(normalized)
+            """
+            <div class="opt-card">
+              <span class="opt-badge">$letter</span>
+              <div class="opt-body">$escaped</div>
+            </div>
+            """.trimIndent()
+        }.joinToString("\n")
+
+        buildKatexHtml(
+            bodyHtml = """<div id="math-root" class="opt-list">$cardsHtml</div>""",
+            textHex = textHex,
+            accentHex = accentHex,
+            codeBgHex = codeBgHex,
+            cardBgHex = codeBgHex,
+            borderHex = borderHex,
+            fontSizePx = fontSizePx,
+            maxHeightPx = null,
+        )
+    }
+
+    LatexWebViewHost(
+        html = html,
+        initialHeightDp = (options.size * 54).coerceAtLeast(120),
+        maxHeightDp = null,
+        modifier = modifier,
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+private fun LatexWebViewHost(
+    html: String,
+    initialHeightDp: Int,
+    maxHeightDp: Int?,
+    modifier: Modifier = Modifier,
+) {
+    var measuredHeightDp by remember(html) { mutableIntStateOf(initialHeightDp) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val heightBridge = remember(html, maxHeightDp) {
+        object {
+            @JavascriptInterface
+            fun onHeight(cssPx: Int) {
+                if (cssPx <= 0) return
+                val clamped = if (maxHeightDp != null) cssPx.coerceAtMost(maxHeightDp) else cssPx
+                val finalDp = clamped.coerceAtLeast(24)
+                mainHandler.post {
+                    if (kotlin.math.abs(measuredHeightDp - finalDp) >= 2) {
+                        measuredHeightDp = finalDp
+                    }
                 }
-              }
-              doRender();
-              document.addEventListener("DOMContentLoaded", doRender);
-              window.addEventListener("load", doRender);
-            })();
-          </script>
-        </body>
-        </html>
-        """.trimIndent()
+            }
+        }
     }
 
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
-            .wrapContentHeight(),
+            .height(measuredHeightDp.dp),
         factory = { context ->
             WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
                 // Prevent Android 9 / Skia GLFunctorDrawable SIGSEGV inside Compose layers & sheets
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 setBackgroundColor(Color.TRANSPARENT)
@@ -160,12 +222,17 @@ fun LatexMathView(
                 settings.apply {
                     javaScriptEnabled = true
                     allowFileAccess = true
+                    useWideViewPort = false
+                    loadWithOverviewMode = false
+                    textZoom = 100
                     cacheMode = WebSettings.LOAD_DEFAULT
                     domStorageEnabled = false
                 }
             }
         },
         update = { webView ->
+            webView.removeJavascriptInterface("AndroidMathBridge")
+            webView.addJavascriptInterface(heightBridge, "AndroidMathBridge")
             if (webView.tag != html) {
                 webView.tag = html
                 webView.loadDataWithBaseURL(
@@ -179,6 +246,7 @@ fun LatexMathView(
         },
         onRelease = { webView ->
             runCatching {
+                webView.removeJavascriptInterface("AndroidMathBridge")
                 webView.stopLoading()
                 webView.destroy()
             }
@@ -186,30 +254,231 @@ fun LatexMathView(
     )
 }
 
+private fun buildKatexHtml(
+    bodyHtml: String,
+    textHex: String,
+    accentHex: String,
+    codeBgHex: String,
+    cardBgHex: String,
+    borderHex: String,
+    fontSizePx: Int,
+    maxHeightPx: Int?,
+): String {
+    val overflowStyle = if (maxHeightPx != null) {
+        "max-height:${maxHeightPx}px; overflow:hidden;"
+    } else {
+        "overflow-x:auto; overflow-y:hidden;"
+    }
+    return """
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+      <link rel="stylesheet" href="https://katex.local/katex/katex.min.css" />
+      <script src="https://katex.local/katex/katex.min.js"></script>
+      <script src="https://katex.local/katex/auto-render.min.js"></script>
+      <style>
+        * { box-sizing: border-box; }
+        html, body {
+          margin: 0;
+          padding: 0;
+          width: 100%;
+          height: auto !important;
+          min-height: 0 !important;
+          background: transparent;
+          color: $textHex;
+          font-family: -apple-system, "Noto Sans SC", "PingFang SC", sans-serif;
+          font-size: ${fontSizePx}px;
+          line-height: 1.72;
+          word-break: break-word;
+          -webkit-text-size-adjust: 100%;
+          $overflowStyle
+        }
+        #math-root {
+          width: 100%;
+          padding: 2px 0 4px 0;
+        }
+        strong { color: $accentHex; font-weight: 600; }
+        code {
+          background: $codeBgHex;
+          padding: 1px 5px;
+          border-radius: 4px;
+          font-family: ui-monospace, SFMono-Regular, monospace;
+          font-size: 0.9em;
+        }
+        .katex-display {
+          margin: 10px 0 !important;
+          overflow-x: auto;
+          overflow-y: hidden;
+          padding: 2px 0;
+        }
+        .katex { font-size: 1.04em; line-height: 1.4; }
+        .opt-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          width: 100%;
+        }
+        .opt-card {
+          display: flex;
+          align-items: flex-start;
+          gap: 10px;
+          width: 100%;
+          padding: 9px 12px;
+          border-radius: 10px;
+          background: $cardBgHex;
+          border: 1px solid $borderHex;
+        }
+        .opt-badge {
+          flex: 0 0 auto;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 24px;
+          height: 24px;
+          margin-top: 1px;
+          border-radius: 6px;
+          background: $accentHex;
+          color: #FFFFFF;
+          font-size: 12px;
+          font-weight: 700;
+          font-family: ui-monospace, SFMono-Regular, sans-serif;
+        }
+        .opt-body {
+          flex: 1 1 auto;
+          min-width: 0;
+          overflow-x: auto;
+          line-height: 1.65;
+        }
+      </style>
+    </head>
+    <body>
+      $bodyHtml
+      <script>
+        (function() {
+          function reportHeight() {
+            var root = document.getElementById("math-root");
+            if (!root) return;
+            var h = Math.ceil(root.getBoundingClientRect().height) + 6;
+            if (window.AndroidMathBridge && typeof window.AndroidMathBridge.onHeight === "function") {
+              window.AndroidMathBridge.onHeight(h);
+            }
+          }
+          function doRender() {
+            var root = document.getElementById("math-root");
+            if (root && typeof renderMathInElement === "function" && !root.dataset.rendered) {
+              root.dataset.rendered = "1";
+              renderMathInElement(root, {
+                delimiters: [
+                  {left: "$$", right: "$$", display: true},
+                  {left: "$", right: "$", display: false},
+                  {left: "\\(", right: "\\)", display: false},
+                  {left: "\\[", right: "\\]", display: true}
+                ],
+                throwOnError: false,
+                strict: false
+              });
+            }
+            reportHeight();
+            setTimeout(reportHeight, 80);
+            setTimeout(reportHeight, 240);
+          }
+          doRender();
+          document.addEventListener("DOMContentLoaded", doRender);
+          window.addEventListener("load", doRender);
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(reportHeight);
+          }
+          if (typeof ResizeObserver === "function") {
+            var root = document.getElementById("math-root");
+            if (root) new ResizeObserver(reportHeight).observe(root);
+          }
+        })();
+      </script>
+    </body>
+    </html>
+    """.trimIndent()
+}
+
+private val MATH_SEGMENT_RE = Regex(
+    """\$\$[\s\S]*?\$\$|\$[^$\n]*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]"""
+)
+
+private val DOUBLE_ESCAPED_CMD_RE = Regex(
+    """\\\\(iiint|iint|int|dfrac|tfrac|frac|sqrt|sum|prod|lim|arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|ln|log|exp|leq|le|geq|ge|neq|ne|approx|equiv|sim|mid|cdot|times|pm|mp|rightarrow|Rightarrow|implies|to|infty|partial|nabla|alpha|beta|gamma|delta|Delta|theta|lambda|mu|pi|sigma|omega|xi|eta|varphi|phi|psi|varepsilon|epsilon|left|right|begin|end|text|mathrm|mathbf|mathbb|mathcal|boldsymbol|overline|underline|hat|tilde|vec|bar|qquad|quad|[{},;!|])"""
+)
+
+private val BARE_LATEX_CMD_RE = Regex(
+    """\\(frac|dfrac|tfrac|int|iint|sum|prod|lim|sqrt|sin|cos|tan|arcsin|arccos|arctan|ln|log|le|leq|ge|geq|ne|neq|to|infty|pi|theta|alpha|beta|lambda|mu|Delta|partial|cdot|times|pm|begin|left|right)\b"""
+)
+
 /**
- * Heals common LaTeX escaping artifacts produced by LLMs or legacy double-escaped JSON strings:
- *  - `\$` math delimiters -> `$`
- *  - Double-escaped commands like `\\iint`, `\\frac`, `\\cos`, `\\le`, `\\{`, `\\,` -> `\iint`, `\frac`, ...
- *  - Legacy mangled shell-interpolated math like `\ = \iint_D ... $` -> `$I = \iint_D ...$`
+ * Heals common LaTeX escaping & formatting artifacts produced by LLMs or legacy data:
+ *  1. Unwraps `\$` math delimiters -> `$`
+ *  2. Heals double-escaped LaTeX commands (`\\iint`, `\\frac`, `\\sin`) while keeping matrix `\\ ` row breaks intact
+ *  3. Converts stray `\\` line breaks OUTSIDE math into real `\n` newlines (never touching matrix `\\`!)
+ *  4. Replaces `\underline{\quad\quad}` fill-in-the-blank stubs outside math with `______`
+ *  5. Auto-wraps bare math-only strings (like `-\frac{1}{\pi}` or `a \ge 0`) and heals unbalanced `$`
  */
 internal fun normalizeLatexForKatex(raw: String): String {
-    var s = raw
-    // 1. Heal escaped dollar delimiters (`\$...\$`) into standard `$`
+    var s = raw.trim()
+    if (s.isEmpty()) return s
+
+    // 1. Heal escaped dollar delimiters (`\$...\$`)
     if (s.contains("\\$")) {
         s = s.replace("\\$", "$")
     }
-    // 2. Heal double-escaped LaTeX commands (`\\frac`, `\\iint`, `\\{`, `\\}`, `\\,`, `\\;`)
-    //    without EVER touching matrix/cases row breaks like `\\ 0`, `\\ x`, `\\ -1`!
-    s = Regex(
-        """\\\\(iiint|iint|int|dfrac|tfrac|frac|sqrt|sum|prod|lim|arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|ln|log|exp|leq|le|geq|ge|neq|ne|approx|equiv|sim|mid|cdot|times|pm|mp|rightarrow|Rightarrow|implies|to|infty|partial|nabla|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|omega|xi|eta|varphi|phi|psi|varepsilon|epsilon|left|right|begin|end|text|mathrm|mathbf|mathbb|mathcal|overline|underline|hat|tilde|vec|bar|qquad|quad|[{},;!|])"""
-    ).replace(s) { m ->
-        "\\${m.groupValues[1]}"
-    }
-    // 3. Heal legacy corrupted stem where `$I` or `$D` before ` = \` was stripped into `\ = \`
+
+    // 2. Heal double-escaped known LaTeX commands (preserving matrix `\\ ` row breaks)
+    s = DOUBLE_ESCAPED_CMD_RE.replace(s) { m -> "\\${m.groupValues[1]}" }
+
+    // 3. Heal legacy mangled shell-interpolated math like `\ = \iint_D ...$`
     s = Regex("""(?<!\\)\\\s*=\s*(\\[a-zA-Z{][^$]+?)\$""").replace(s) { m ->
         "\$${m.groupValues[1]}\$"
     }
-    return s
+
+    // 4. Heal unbalanced single `$` (e.g. `2 \arcsin \frac{\sqrt{x}}{2} + C$（或...）` or `\frac{1}{72}$`)
+    val noDd = s.replace("$$", "")
+    if (noDd.count { it == '$' } % 2 == 1) {
+        val firstDollar = s.indexOf('$')
+        if (firstDollar > 0 && BARE_LATEX_CMD_RE.containsMatchIn(s.substring(0, firstDollar))) {
+            s = "$$s"
+        } else if (firstDollar >= 0) {
+            s = "$s$"
+        }
+    }
+
+    // 5. If NO `$` / `\(` / `\[` at all, yet string is a bare LaTeX math answer (e.g. `-\frac{1}{\pi}` or `a \ge 0`)
+    if (!s.contains('$') && !s.contains("\\(") && !s.contains("\\[") && BARE_LATEX_CMD_RE.containsMatchIn(s)) {
+        val hasLongChinese = Regex("""[\u4e00-\u9fff]{3,}""").containsMatchIn(s)
+        if (!hasLongChinese) {
+            return "$$s$"
+        }
+    }
+
+    // 6. Process ONLY prose segments outside math: convert stray `\\` into `\n` and `\underline{\quad}` into `______`
+    val out = StringBuilder(s.length)
+    var lastIdx = 0
+    for (m in MATH_SEGMENT_RE.findAll(s)) {
+        if (m.range.first > lastIdx) {
+            out.append(cleanProseSegment(s.substring(lastIdx, m.range.first)))
+        }
+        out.append(m.value)
+        lastIdx = m.range.last + 1
+    }
+    if (lastIdx < s.length) {
+        out.append(cleanProseSegment(s.substring(lastIdx)))
+    }
+    return out.toString()
+}
+
+private fun cleanProseSegment(prose: String): String {
+    var p = prose
+    p = Regex("""\\underline\{[^}]*\}""").replace(p, "______")
+    p = Regex("""\s*\\\\\s*""").replace(p, "\n")
+    p = Regex("""\\qquad|\\quad""").replace(p, "  ")
+    return p
 }
 
 private fun escapeHtmlKeepingMath(raw: String): String {

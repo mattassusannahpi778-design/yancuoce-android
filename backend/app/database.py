@@ -128,6 +128,7 @@ class ExamQuestion(Base):
     hint_chapter: Mapped[str] = mapped_column(String(128), default="")
     hint_core_topic: Mapped[str] = mapped_column(String(128), default="")
     hint_pattern: Mapped[str] = mapped_column(String(256), default="")
+    image_url: Mapped[str] = mapped_column(String(512), default="")
 
 
 class ReviewLog(Base):
@@ -182,6 +183,11 @@ async def init_db(target_engine=None) -> None:
     eng = target_engine or engine
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Non-destructive column migration for existing SQLite databases
+        res = await conn.exec_driver_sql("PRAGMA table_info(exam_questions)")
+        cols = {row[1] for row in res.fetchall()}
+        if "image_url" not in cols:
+            await conn.exec_driver_sql("ALTER TABLE exam_questions ADD COLUMN image_url VARCHAR(512) DEFAULT ''")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

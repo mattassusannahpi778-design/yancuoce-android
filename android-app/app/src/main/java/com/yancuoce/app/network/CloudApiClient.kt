@@ -299,6 +299,7 @@ class CloudApiClient {
                         hintChapter = q["hint_chapter"]?.jsonPrimitive?.contentOrNull ?: "",
                         hintCoreTopic = q["hint_core_topic"]?.jsonPrimitive?.contentOrNull ?: "",
                         hintPattern = q["hint_pattern"]?.jsonPrimitive?.contentOrNull ?: "",
+                        imageUrl = q["image_url"]?.jsonPrimitive?.contentOrNull ?: "",
                     )
                 }
             }
