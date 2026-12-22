@@ -1,0 +1,76 @@
+{
+  "name": "yancuoce-desktop",
+  "productName": "研错策",
+  "version": "1.0.10",
+  "description": "研错策 — 考研真题演练、AI 三级考点归类与多端同步桌面端",
+  "author": "YanCuoCe",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build:web": "tsc --noEmit && vite build",
+    "electron:start": "electron .",
+    "pack:win": "npm run build:web && electron-builder --win nsis portable --x64",
+    "pack:dir": "npm run build:web && electron-builder --win dir --x64"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9",
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "34.1.1",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  },
+  "build": {
+    "appId": "com.yancuoce.desktop",
+    "productName": "研错策",
+    "copyright": "Copyright © 2026 YanCuoCe",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release-win",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "yancuoce-desktop-setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "研错策"
+    },
+    "portable": {
+      "artifactName": "yancuoce-desktop-portable-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://acegrad.hk9.ccwu.cc/api/v1/ota/download"
+      }
+    ]
+  }
+}

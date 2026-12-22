@@ -258,10 +258,21 @@ class AdminFetchModelsRequest(BaseModel):
     api_key: str = ""
 
 
+class UpdateProfileRequest(BaseModel):
+    exam_category: str | None = None
+    target_school: str | None = None
+    exam_target_date: str | None = None
+    diorama_weather_mode: str | None = None
+    display_name: str | None = None
+    target_exam: str | None = None
+
+
 class SyncPushRequest(BaseModel):
     taxonomy_nodes: list[dict[str, Any]] = Field(default_factory=list)
     mistakes: list[dict[str, Any]] = Field(default_factory=list)
     study_daily_stats: list[dict[str, Any]] = Field(default_factory=list)
+    review_logs: list[dict[str, Any]] = Field(default_factory=list)
+    user_profile: dict[str, Any] | None = None
 
 
 class AdminPublishAnnualReportsRequest(BaseModel):
@@ -279,6 +290,21 @@ def _iso(dt: datetime | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.isoformat()
+
+
+def _serialize_user(user: User) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "display_name": user.display_name,
+        "target_exam": user.target_exam,
+        "exam_category": user.exam_category or "考研",
+        "target_school": user.target_school or "",
+        "exam_target_date": user.exam_target_date or "",
+        "diorama_weather_mode": user.diorama_weather_mode or "auto",
+        "role": user.role,
+    }
 
 
 def _serialize_taxonomy(n: TaxonomyNode) -> dict[str, Any]:
@@ -374,14 +400,7 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "display_name": user.display_name,
-            "target_exam": user.target_exam,
-            "role": user.role,
-        },
+        "user": _serialize_user(user),
     }
 
 
@@ -401,27 +420,35 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "display_name": user.display_name,
-            "target_exam": user.target_exam,
-            "role": user.role,
-        },
+        "user": _serialize_user(user),
     }
 
 
 @app.get("/api/v1/auth/me")
 async def auth_me(user: User = Depends(get_current_user)):
-    return {
-        "id": user.id,
-        "username": user.username,
-        "email": user.email,
-        "display_name": user.display_name,
-        "target_exam": user.target_exam,
-        "role": user.role,
-    }
+    return _serialize_user(user)
+
+
+@app.put("/api/v1/auth/profile")
+async def update_profile(
+    req: UpdateProfileRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if req.exam_category is not None and req.exam_category.strip():
+        user.exam_category = req.exam_category.strip()[:32]
+    if req.target_school is not None:
+        user.target_school = req.target_school.strip()[:128]
+    if req.exam_target_date is not None:
+        user.exam_target_date = req.exam_target_date.strip()[:32]
+    if req.diorama_weather_mode is not None and req.diorama_weather_mode.strip() in {"auto", "storm", "calm"}:
+        user.diorama_weather_mode = req.diorama_weather_mode.strip()
+    if req.display_name is not None and req.display_name.strip():
+        user.display_name = req.display_name.strip()[:64]
+    if req.target_exam is not None and req.target_exam.strip():
+        user.target_exam = req.target_exam.strip()[:64]
+    await db.commit()
+    return {"status": "profile_updated", "user": _serialize_user(user)}
 
 
 @app.put("/api/v1/auth/password")
@@ -1240,12 +1267,53 @@ async def sync_push(
             existing.updated_at = now
         upserted_study_days += 1
 
+    upserted_review_logs = 0
+    for item in req.review_logs:
+        rid = str(item.get("id") or "").strip()
+        mid = str(item.get("mistake_id") or "").strip()
+        if not rid or not mid:
+            continue
+        existing = (
+            await db.execute(select(ReviewLog).where(ReviewLog.id == rid, ReviewLog.user_id == user.id))
+        ).scalar_one_or_none()
+        if existing is None:
+            rev_dt = now
+            raw_rev = item.get("reviewed_at")
+            if raw_rev:
+                try:
+                    rev_dt = datetime.fromisoformat(str(raw_rev).replace("Z", "+00:00"))
+                except Exception:
+                    rev_dt = now
+            db.add(
+                ReviewLog(
+                    id=rid,
+                    user_id=user.id,
+                    mistake_id=mid,
+                    rating=int(item.get("rating", 3)),
+                    time_spent_sec=max(1, int(item.get("time_spent_sec", 60))),
+                    reviewed_at=rev_dt,
+                )
+            )
+            upserted_review_logs += 1
+
+    if req.user_profile and isinstance(req.user_profile, dict):
+        p = req.user_profile
+        if p.get("exam_category") and str(p["exam_category"]).strip():
+            user.exam_category = str(p["exam_category"]).strip()[:32]
+        if p.get("target_school") and str(p["target_school"]).strip():
+            user.target_school = str(p["target_school"]).strip()[:128]
+        if p.get("exam_target_date") and str(p["exam_target_date"]).strip():
+            user.exam_target_date = str(p["exam_target_date"]).strip()[:32]
+        if p.get("diorama_weather_mode") in {"auto", "storm", "calm"}:
+            user.diorama_weather_mode = str(p["diorama_weather_mode"])
+
     await db.commit()
     return {
         "server_time": _iso(now),
         "upserted_nodes": upserted_nodes,
         "upserted_mistakes": upserted_mistakes,
         "upserted_study_days": upserted_study_days,
+        "upserted_review_logs": upserted_review_logs,
     }
 
 
@@ -1273,8 +1341,13 @@ async def sync_pull(
     nodes = (await db.execute(node_stmt)).scalars().all()
     mistakes = (await db.execute(mis_stmt)).scalars().all()
     study_stats = (await db.execute(stat_stmt)).scalars().all()
+    rev_stmt = select(ReviewLog).where(ReviewLog.user_id == user.id)
+    if since_dt is not None:
+        rev_stmt = rev_stmt.where(ReviewLog.reviewed_at >= since_dt)
+    review_logs = (await db.execute(rev_stmt.order_by(desc(ReviewLog.reviewed_at)))).scalars().all()
     return {
         "server_time": _iso(utcnow()),
+        "user_profile": _serialize_user(user),
         "taxonomy_nodes": [_serialize_taxonomy(n) for n in nodes],
         "mistakes": [_serialize_mistake(m) for m in mistakes],
         "study_daily_stats": [
@@ -1286,6 +1359,16 @@ async def sync_pull(
                 "updated_at": _iso(s.updated_at),
             }
             for s in study_stats
+        ],
+        "review_logs": [
+            {
+                "id": r.id,
+                "mistake_id": r.mistake_id,
+                "rating": r.rating,
+                "time_spent_sec": r.time_spent_sec,
+                "reviewed_at": _iso(r.reviewed_at),
+            }
+            for r in review_logs
         ],
     }
 
@@ -1611,7 +1694,13 @@ async def ota_latest(request: Request):
 @app.get("/api/v1/ota/download/{filename}")
 async def ota_download(filename: str):
     safe_name = Path(filename).name
-    if not (safe_name.endswith(".apk") or safe_name == "version.json"):
+    if not (
+        safe_name.endswith(".apk")
+        or safe_name.endswith(".exe")
+        or safe_name.endswith(".yml")
+        or safe_name.endswith(".blockmap")
+        or safe_name == "version.json"
+    ):
         raise HTTPException(status_code=400, detail="不支持的文件类型")
 
     expected_sha = ""
@@ -1624,15 +1713,20 @@ async def ota_download(filename: str):
     media_type = (
         "application/vnd.android.package-archive"
         if safe_name.endswith(".apk")
+        else "text/yaml; charset=utf-8"
+        if safe_name.endswith(".yml")
+        else "application/octet-stream"
+        if (safe_name.endswith(".exe") or safe_name.endswith(".blockmap"))
         else "application/json"
     )
 
-    # Fast path: already cached & hash-verified on local disk
-    for folder in (Path(settings.ota_dir), _REPO_OTA_DIR, Path(tempfile.gettempdir()) / "yancuoce_ota"):
-        p = folder / safe_name
-        if p.exists() and p.is_file() and p.stat().st_size > 0:
-            if not expected_sha or _compute_file_sha256(p) == expected_sha:
-                return FileResponse(path=str(p), media_type=media_type, filename=safe_name)
+    # Fast path: already cached & hash-verified on local disk (never serve stale latest.yml > 60s)
+    if not safe_name.endswith(".yml"):
+        for folder in (Path(settings.ota_dir), _REPO_OTA_DIR, Path(tempfile.gettempdir()) / "yancuoce_ota"):
+            p = folder / safe_name
+            if p.exists() and p.is_file() and p.stat().st_size > 0:
+                if not expected_sha or _compute_file_sha256(p) == expected_sha:
+                    return FileResponse(path=str(p), media_type=media_type, filename=safe_name)
 
     # Zero-stall streaming proxy: immediately stream bytes from GitHub to the phone
     # with exact Content-Length while tee-saving into local SSD cache!

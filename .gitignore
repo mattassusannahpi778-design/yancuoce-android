@@ -16,3 +16,8 @@ backend/.pytest_cache/
 
 release/dist/*.apk
 数学真题/
+
+# Windows Electron Desktop
+windows-app/node_modules/
+windows-app/dist/
+windows-app/release-win/

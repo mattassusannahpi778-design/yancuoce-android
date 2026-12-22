@@ -26,6 +26,10 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     display_name: Mapped[str] = mapped_column(String(64), default="")
     target_exam: Mapped[str] = mapped_column(String(64), default="考研数学二 + 408")
+    exam_category: Mapped[str] = mapped_column(String(32), default="考研")
+    target_school: Mapped[str] = mapped_column(String(128), default="")
+    exam_target_date: Mapped[str] = mapped_column(String(32), default="")
+    diorama_weather_mode: Mapped[str] = mapped_column(String(16), default="auto")
     role: Mapped[str] = mapped_column(String(32), default="user")  # admin | user
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -183,11 +187,22 @@ async def init_db(target_engine=None) -> None:
     eng = target_engine or engine
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Non-destructive column migration for existing SQLite databases
+        # Non-destructive column migrations for existing SQLite databases
         res = await conn.exec_driver_sql("PRAGMA table_info(exam_questions)")
         cols = {row[1] for row in res.fetchall()}
         if "image_url" not in cols:
             await conn.exec_driver_sql("ALTER TABLE exam_questions ADD COLUMN image_url VARCHAR(512) DEFAULT ''")
+
+        ures = await conn.exec_driver_sql("PRAGMA table_info(users)")
+        ucols = {row[1] for row in ures.fetchall()}
+        if "exam_category" not in ucols:
+            await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN exam_category VARCHAR(32) DEFAULT '考研'")
+        if "target_school" not in ucols:
+            await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN target_school VARCHAR(128) DEFAULT ''")
+        if "exam_target_date" not in ucols:
+            await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN exam_target_date VARCHAR(32) DEFAULT ''")
+        if "diorama_weather_mode" not in ucols:
+            await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN diorama_weather_mode VARCHAR(16) DEFAULT 'auto'")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

@@ -242,6 +242,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.prefs.saveExamGoal(category, targetSchool, parsed.toString())
             _toastMessage.value = "目标院校与考试倒计时已更新，灯箱已同步点亮"
+            syncInBackground()
         }
     }
 
@@ -259,6 +260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "跟随今日在线学习进度"
             }
             _toastMessage.value = "天气已切换：$label"
+            syncInBackground()
         }
     }
 
@@ -606,6 +608,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hintPattern = question.hintPattern,
                 )
                 _latestOutcome.value = outcome
+                syncInBackground()
             } catch (e: Exception) {
                 _toastMessage.value = "错题收藏归类失败：${e.message}"
             } finally {
@@ -653,6 +656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 _latestOutcome.value = outcome
                 onDone()
+                syncInBackground()
             } catch (e: Exception) {
                 _toastMessage.value = "收藏失败：${e.message}"
             } finally {
@@ -767,6 +771,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val days = repo.recordReview(mistakeId, rating)
             _toastMessage.value = "FSRS 计划已更新：下次复习在 ${FsrsEngine.formatIntervalLabel(days)}"
+            syncInBackground()
         }
     }
 
@@ -804,6 +809,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.renameTaxonomyNode(nodeId, chapter, coreTopic, pattern, trap)
             _toastMessage.value = "三级考点名称与陷阱注记已更新"
+            syncInBackground()
         }
     }
 
@@ -811,6 +817,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val moved = repo.mergeTaxonomyNodes(sourceId, targetId)
             _toastMessage.value = "已合并考点并迁移 $moved 道错题，同类复现统计已更新"
+            syncInBackground()
         }
     }
 
@@ -1005,8 +1012,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncInBackground() {
+        if (!settings.value.isLoggedIn || _isSyncing.value) return
+        viewModelScope.launch {
+            flushOnlineTime()
+            runCatching { repo.syncWithCloud() }
+        }
+    }
+
     fun syncNow() {
         viewModelScope.launch {
+            flushOnlineTime()
             _isSyncing.value = true
             try {
                 val msg = repo.syncWithCloud()

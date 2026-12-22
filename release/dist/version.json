@@ -1,12 +1,14 @@
 {
-    "versionCode":  10,
-    "versionName":  "1.0.9",
+    "versionCode":  11,
+    "versionName":  "1.0.10",
     "releaseDate":  "2026-12-22",
     "mandatory":  false,
     "changelog":  [
-                      "修复进入真题试卷或题型专题后侧滑返回直接退出 App 的问题：补全全链路系统返回手势拦截（试卷内侧滑返回上一级真题列表、工作台侧滑返回反馈页、首页防误触二次确认退出）"
+                      "新增研错策 Windows 独立桌面端（3D 加油站 + 宽屏真题演练 + Ctrl+V 截图识题 + 自动更新）",
+                      "手机与电脑全自动实时双向同步（启动/切屏/收藏/复习/改目标院校均自动同步，再也不用手动点同步）",
+                      "补齐目标院校、考试倒计时、3D 天气与 FSRS 复习日志全量云端互通"
                   ],
-    "sha256":  "10a60b8e3371c58dbf837e6976b231299771cdb5ec3124f18e4aaaefa7e1cb29",
+    "sha256":  "cfed44ac3ed629f1585402a8bd3e06cbdf3b42d2292e5e3e77d539f9a5275a2d",
     "fileSizeBytes":  13340144,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

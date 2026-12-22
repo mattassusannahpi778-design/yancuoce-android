@@ -4,6 +4,7 @@ import com.yancuoce.app.BuildConfig
 import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
+import com.yancuoce.app.data.local.ReviewLogEntity
 import com.yancuoce.app.data.local.StudyDailyStatEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.data.prefs.LlmProviderPreset
@@ -84,10 +85,19 @@ data class AnnualReportResult(
     val usedLiveLlm: Boolean,
 )
 
+data class SyncedUserProfile(
+    val examCategory: String = "",
+    val targetSchool: String = "",
+    val examTargetDate: String = "",
+    val dioramaWeatherMode: String = "",
+)
+
 data class PullSyncPayload(
     val nodes: List<TaxonomyNodeEntity>,
     val mistakes: List<MistakeEntity>,
     val studyStats: List<StudyDailyStatEntity>,
+    val reviewLogs: List<ReviewLogEntity> = emptyList(),
+    val userProfile: SyncedUserProfile? = null,
 )
 
 class CloudApiClient {
@@ -637,6 +647,7 @@ class CloudApiClient {
         nodes: List<TaxonomyNodeEntity>,
         mistakes: List<MistakeEntity>,
         studyStats: List<StudyDailyStatEntity> = emptyList(),
+        reviewLogs: List<ReviewLogEntity> = emptyList(),
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put(
@@ -707,6 +718,31 @@ class CloudApiClient {
                             }
                         )
                     }
+                }
+            )
+            put(
+                "review_logs",
+                buildJsonArray {
+                    reviewLogs.forEach { r ->
+                        add(
+                            buildJsonObject {
+                                put("id", r.id)
+                                put("mistake_id", r.mistakeId)
+                                put("rating", r.rating)
+                                put("time_spent_sec", r.timeSpentSec)
+                                put("reviewed_at", java.time.Instant.ofEpochMilli(r.reviewedAtEpochMs).toString())
+                            }
+                        )
+                    }
+                }
+            )
+            put(
+                "user_profile",
+                buildJsonObject {
+                    put("exam_category", settings.examCategory)
+                    put("target_school", settings.targetSchool)
+                    put("exam_target_date", settings.examTargetDate)
+                    put("diorama_weather_mode", settings.dioramaWeatherMode)
                 }
             )
         }.toString().toRequestBody(jsonMedia)
@@ -783,7 +819,37 @@ class CloudApiClient {
                     sessionCount = st["session_count"]?.jsonPrimitive?.intOrNull ?: 0,
                 )
             }
-            PullSyncPayload(nodes = nodes, mistakes = mistakes, studyStats = stats)
+            val reviewLogs = (obj["review_logs"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val r = el.jsonObject
+                val id = r["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val mid = r["mistake_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val revMs = runCatching {
+                    java.time.Instant.parse(r["reviewed_at"]?.jsonPrimitive?.contentOrNull ?: "").toEpochMilli()
+                }.getOrElse { System.currentTimeMillis() }
+                ReviewLogEntity(
+                    id = id,
+                    mistakeId = mid,
+                    rating = r["rating"]?.jsonPrimitive?.intOrNull ?: 3,
+                    timeSpentSec = r["time_spent_sec"]?.jsonPrimitive?.intOrNull ?: 60,
+                    reviewedAtEpochMs = revMs,
+                )
+            }
+            val profileObj = obj["user_profile"]?.jsonObject
+            val syncedProfile = profileObj?.let { p ->
+                SyncedUserProfile(
+                    examCategory = p["exam_category"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    targetSchool = p["target_school"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    examTargetDate = p["exam_target_date"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    dioramaWeatherMode = p["diorama_weather_mode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+            }
+            PullSyncPayload(
+                nodes = nodes,
+                mistakes = mistakes,
+                studyStats = stats,
+                reviewLogs = reviewLogs,
+                userProfile = syncedProfile,
+            )
         }
 
     suspend fun fetchPublishedAnnualReports(settings: UserSettings): List<AnnualReportResult> =

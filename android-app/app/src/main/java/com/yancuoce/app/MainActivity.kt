@@ -122,10 +122,14 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> isAppInForeground = true
+                Lifecycle.Event.ON_RESUME -> {
+                    isAppInForeground = true
+                    viewModel.syncInBackground()
+                }
                 Lifecycle.Event.ON_PAUSE -> {
                     isAppInForeground = false
                     viewModel.flushOnlineTime()
+                    viewModel.syncInBackground()
                 }
                 else -> Unit
             }
@@ -149,8 +153,18 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
         viewModel.checkOtaUpdate(silentIfUpToDate = true)
         viewModel.loadPublishedAnnualReports()
         viewModel.refreshCloudExams()
+        viewModel.syncInBackground()
         if (settings.isAdmin) {
             viewModel.loadAdminLlmConfig()
+        }
+    }
+
+    // Periodic 90s silent cloud sync so phone & Windows desktop stay seamlessly aligned
+    LaunchedEffect(isAppInForeground, settings.authToken) {
+        if (!isAppInForeground || settings.authToken.isBlank()) return@LaunchedEffect
+        while (isActive) {
+            delay(90_000L)
+            viewModel.syncInBackground()
         }
     }
 

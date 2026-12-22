@@ -489,16 +489,24 @@ class MistakeRepository(
         if (!settings.isLoggedIn) {
             throw IllegalStateException("请先登录云端账号再执行多端同步")
         }
-        // 1. Push local changes (including strictly preserved multi-year study stats)
+        // 1. Push local changes (including strictly preserved multi-year study stats & review logs)
         val localNodes = db.taxonomyDao().getAllNodesOnce()
         val localMistakes = db.mistakeDao().getAllOnce()
         val localStudyStats = db.studyDailyStatDao().getAllOnce()
-        val (pushedNodes, pushedMistakes) = api.pushSync(settings, localNodes, localMistakes, localStudyStats)
+        val localReviewLogs = db.reviewLogDao().getAllOnce()
+        val (pushedNodes, pushedMistakes) = api.pushSync(
+            settings,
+            localNodes,
+            localMistakes,
+            localStudyStats,
+            localReviewLogs,
+        )
 
         // 2. Pull cloud state and merge monotonically so zero study seconds are ever lost
         val pulled = api.pullSync(settings)
         if (pulled.nodes.isNotEmpty()) db.taxonomyDao().upsertAll(pulled.nodes)
         if (pulled.mistakes.isNotEmpty()) db.mistakeDao().upsertAll(pulled.mistakes)
+        if (pulled.reviewLogs.isNotEmpty()) db.reviewLogDao().upsertAll(pulled.reviewLogs)
         if (pulled.studyStats.isNotEmpty()) {
             val localByDate = localStudyStats.associateBy { it.dateIso }
             val mergedStats = pulled.studyStats.map { remote ->
@@ -524,7 +532,21 @@ class MistakeRepository(
             db.studyDailyStatDao().upsertAll(mergedStats)
         }
 
-        // 3. Refresh latest exam papers from cloud (excluding legacy demo papers)
+        // 3. Apply cloud-synced exam goal / weather preferences if present
+        pulled.userProfile?.let { prof ->
+            if (prof.examCategory.isNotBlank() || prof.targetSchool.isNotBlank() || prof.examTargetDate.isNotBlank()) {
+                prefs.saveExamGoal(
+                    category = prof.examCategory.ifBlank { settings.examCategory },
+                    targetSchool = prof.targetSchool.ifBlank { settings.targetSchool },
+                    targetDateIso = prof.examTargetDate.ifBlank { settings.examTargetDate },
+                )
+            }
+            if (prof.dioramaWeatherMode in setOf("auto", "storm", "calm")) {
+                prefs.setDioramaWeatherMode(prof.dioramaWeatherMode)
+            }
+        }
+
+        // 4. Refresh latest exam papers from cloud (excluding legacy demo papers)
         runCatching { refreshExamsFromCloud() }
 
         prefs.updateLastSync(System.currentTimeMillis())
