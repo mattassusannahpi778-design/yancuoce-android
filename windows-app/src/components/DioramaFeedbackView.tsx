@@ -16,6 +16,8 @@ import {
   RotateCcw,
   Sparkles,
   Store,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -38,7 +40,7 @@ interface DioramaFeedbackViewProps {
   onSaveExamGoal: (category: string, targetSchool: string, targetDateIso: string) => Promise<void>;
   onCycleWeather: () => Promise<void>;
   onUnlockPipeEgg: () => void;
-  onJumpToWorkspace: (section?: 'exams' | 'capture' | 'atlas' | 'review' | 'settings') => void;
+  onJumpToWorkspace: (section?: 'exams' | 'capture' | 'atlas' | 'review' | 'chat' | 'settings') => void;
   onSelectMistakeForReview: (mistakeId: string) => void;
 }
 
@@ -58,6 +60,7 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [dioramaReady, setDioramaReady] = useState(false);
   const [showPins, setShowPins] = useState(true);
+  const [audioEnabled, setAudioEnabled] = useState(true);
   const [activeHotspot, setActiveHotspot] = useState<string | null>(null);
   const [selectedReport, setSelectedReport] = useState<AnnualReport | null>(null);
 
@@ -336,6 +339,15 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
         }}
       >
         {[
+          {
+            icon: audioEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />,
+            title: audioEnabled ? '关闭环境雨声/雷声/车声' : '开启环境雨声/雷声/车声',
+            onClick: () => {
+              const next = !audioEnabled;
+              setAudioEnabled(next);
+              sendDiorama({ type: 'diorama:audio', enabled: next });
+            },
+          },
           {
             icon: <Zap size={15} />,
             title: '触发一道闪电',

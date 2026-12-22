@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark';
 export type MainTab = 'feedback' | 'workspace';
-export type WorkspaceSection = 'exams' | 'capture' | 'atlas' | 'review' | 'settings';
+export type WorkspaceSection = 'exams' | 'capture' | 'atlas' | 'review' | 'chat' | 'settings';
 
 export interface UserProfile {
   id: string;
@@ -210,6 +210,42 @@ export interface VariantResult {
   solution_latex: string;
   key_mutation: string;
   used_live_llm?: boolean;
+}
+
+export interface AiPersona {
+  id: string;
+  name: string;
+  description: string;
+  icon_key: string;
+  system_prompt: string;
+  render_mode: 'auto' | 'markdown' | 'interactive_html';
+  preferred_channel: 'analysis' | 'ocr';
+  temperature: number;
+  starter_prompts: string[];
+  sort_order: number;
+  is_active: boolean;
+  updated_at?: string | null;
+}
+
+export interface ChatSession {
+  id: string;
+  persona_id: string | null;
+  title: string;
+  pinned: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  image_base64?: string | null;
+  html_artifact?: string | null;
+  persona_name?: string;
+  model_used?: string;
+  created_at?: string | null;
 }
 
 export interface UpdaterStatus {

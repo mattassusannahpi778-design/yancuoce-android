@@ -173,6 +173,58 @@ class AnnualReportRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class AiPersona(Base):
+    """Admin-configurable AI assistant personas with preset system prompts & interactive HTML render modes."""
+
+    __tablename__ = "ai_personas"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(String(256), default="")
+    icon_key: Mapped[str] = mapped_column(String(32), default="sparkles")
+    system_prompt: Mapped[str] = mapped_column(Text, default="")
+    render_mode: Mapped[str] = mapped_column(String(32), default="auto")  # auto | markdown | interactive_html
+    preferred_channel: Mapped[str] = mapped_column(String(16), default="analysis")  # analysis | ocr
+    temperature: Mapped[float] = mapped_column(Float, default=0.45)
+    starter_prompts_json: Mapped[str] = mapped_column(Text, default="[]")
+    sort_order: Mapped[int] = mapped_column(Integer, default=100)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(64), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChatSession(Base):
+    """Multi-device synced AI Q&A conversation threads (Gemini-style left history sidebar)."""
+
+    __tablename__ = "chat_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    persona_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    title: Mapped[str] = mapped_column(String(256), default="新对话")
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ChatMessage(Base):
+    """Persisted multi-turn messages supporting LaTeX Markdown, image uploads, and interactive HTML artifacts."""
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), ForeignKey("chat_sessions.id"), index=True)
+    user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
+    role: Mapped[str] = mapped_column(String(16), default="user")  # user | assistant
+    content: Mapped[str] = mapped_column(Text, default="")
+    image_base64: Mapped[str | None] = mapped_column(Text, nullable=True)
+    html_artifact: Mapped[str | None] = mapped_column(Text, nullable=True)
+    persona_name: Mapped[str] = mapped_column(String(128), default="")
+    model_used: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 def build_engine(db_path: str | None = None):
     target = Path(db_path or settings.db_path)
     target.parent.mkdir(parents=True, exist_ok=True)

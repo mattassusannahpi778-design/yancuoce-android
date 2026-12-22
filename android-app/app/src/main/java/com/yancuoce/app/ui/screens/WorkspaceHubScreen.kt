@@ -52,6 +52,7 @@ import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.data.local.TaxonomyNodeEntity
 import com.yancuoce.app.data.prefs.UserSettings
+import com.yancuoce.app.network.CloudApiClient
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 
 /**
@@ -62,6 +63,7 @@ import com.yancuoce.app.ui.theme.LocalEditorialColors
 @Composable
 fun WorkspaceHubScreen(
     settings: UserSettings,
+    api: CloudApiClient,
     exams: List<ExamPaperEntity>,
     allQuestions: List<ExamQuestionEntity>,
     mistakes: List<MistakeEntity>,
@@ -81,8 +83,8 @@ fun WorkspaceHubScreen(
     onMergeNodes: (String, String) -> Unit,
 ) {
     val palette = LocalEditorialColors.current
-    var activeSegment by rememberSaveable { mutableIntStateOf(0) } // 0=真题, 1=录题, 2=图谱
-    val segments = listOf("真题", "录题", "图谱")
+    var activeSegment by rememberSaveable { mutableIntStateOf(0) } // 0=真题, 1=录题, 2=图谱, 3=问答
+    val segments = listOf("真题", "录题", "图谱", "问答")
 
     Column(
         modifier = Modifier
@@ -232,13 +234,18 @@ fun WorkspaceHubScreen(
                     onCollectMistake = onCollectManualOrPhoto,
                 )
 
-                else -> TaxonomyAtlasScreen(
+                2 -> TaxonomyAtlasScreen(
                     nodes = taxonomyNodes,
                     mistakes = mistakes,
                     onOpenMistake = onOpenMistake,
                     onOpenComparePattern = onOpenComparePattern,
                     onRenameNode = onRenameNode,
                     onMergeNodes = onMergeNodes,
+                )
+
+                else -> AiChatScreen(
+                    settings = settings,
+                    api = api,
                 )
             }
         }

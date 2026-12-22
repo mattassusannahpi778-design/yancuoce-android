@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Camera,
+  MessageSquareText,
   Network,
   RotateCw,
   Settings,
@@ -52,6 +53,7 @@ import { ExamWorkspaceView } from './components/ExamWorkspaceView';
 import { CaptureMistakeView } from './components/CaptureMistakeView';
 import { TaxonomyAtlasView } from './components/TaxonomyAtlasView';
 import { ReviewStudioView } from './components/ReviewStudioView';
+import { AiChatWorkspaceView } from './components/AiChatWorkspaceView';
 import { SettingsView } from './components/SettingsView';
 
 const INITIAL_STORE: PersistedDesktopState = {
@@ -665,6 +667,7 @@ export const App: React.FC = () => {
                     { id: 'capture', label: '录题', icon: <Camera size={19} /> },
                     { id: 'atlas', label: '图谱', icon: <Network size={19} /> },
                     { id: 'review', label: '复习', icon: <RotateCw size={19} />, badge: dioramaStats.dueCount },
+                    { id: 'chat', label: '问答', icon: <MessageSquareText size={19} /> },
                     { id: 'settings', label: '设置', icon: <Settings size={19} /> },
                   ] as Array<{ id: WorkspaceSection; label: string; icon: React.ReactNode; badge?: number }>
                 ).map((item) => (
@@ -757,6 +760,15 @@ export const App: React.FC = () => {
                         specific_pattern: m.specific_pattern,
                       })
                     }
+                  />
+                )}
+
+                {workspaceSection === 'chat' && (
+                  <AiChatWorkspaceView
+                    cloudBaseUrl={store.cloudBaseUrl}
+                    authToken={store.authToken}
+                    user={store.user}
+                    onToast={showToast}
                   />
                 )}
 

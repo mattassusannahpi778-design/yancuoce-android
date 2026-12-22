@@ -85,6 +85,36 @@ data class AnnualReportResult(
     val usedLiveLlm: Boolean,
 )
 
+data class CloudAiPersona(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val iconKey: String = "sparkles",
+    val systemPrompt: String = "",
+    val renderMode: String = "auto",
+    val preferredChannel: String = "analysis",
+    val temperature: Double = 0.45,
+    val starterPrompts: List<String> = emptyList(),
+)
+
+data class CloudChatSession(
+    val id: String,
+    val personaId: String? = null,
+    val title: String = "新对话",
+    val pinned: Boolean = false,
+    val updatedAt: String = "",
+)
+
+data class CloudChatMessage(
+    val id: String,
+    val sessionId: String,
+    val role: String,
+    val content: String,
+    val htmlArtifact: String? = null,
+    val personaName: String = "",
+    val modelUsed: String = "",
+)
+
 data class SyncedUserProfile(
     val examCategory: String = "",
     val targetSchool: String = "",
@@ -966,6 +996,145 @@ class CloudApiClient {
         val rawResp = executeJson(req)
         val root = json.parseToJsonElement(rawResp).jsonObject
         return root["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
+    }
+
+    suspend fun fetchChatPersonas(settings: UserSettings): List<CloudAiPersona> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/personas")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            val root = json.parseToJsonElement(executeJson(req)).jsonObject
+            (root["personas"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val o = el.jsonObject
+                CloudAiPersona(
+                    id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
+                    name = o["name"]?.jsonPrimitive?.contentOrNull ?: "AI 助教",
+                    description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    iconKey = o["icon_key"]?.jsonPrimitive?.contentOrNull ?: "sparkles",
+                    systemPrompt = o["system_prompt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    renderMode = o["render_mode"]?.jsonPrimitive?.contentOrNull ?: "auto",
+                    preferredChannel = o["preferred_channel"]?.jsonPrimitive?.contentOrNull ?: "analysis",
+                    temperature = o["temperature"]?.jsonPrimitive?.doubleOrNull ?: 0.45,
+                    starterPrompts = (o["starter_prompts"]?.jsonArray ?: JsonArray(emptyList()))
+                        .mapNotNull { it.jsonPrimitive.contentOrNull },
+                )
+            }
+        }
+
+    suspend fun fetchChatSessions(settings: UserSettings): List<CloudChatSession> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            val root = json.parseToJsonElement(executeJson(req)).jsonObject
+            (root["sessions"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val o = el.jsonObject
+                CloudChatSession(
+                    id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
+                    personaId = o["persona_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" },
+                    title = o["title"]?.jsonPrimitive?.contentOrNull ?: "新对话",
+                    pinned = o["pinned"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+            }
+        }
+
+    suspend fun createChatSession(
+        settings: UserSettings,
+        title: String = "新对话",
+        personaId: String? = null,
+    ): CloudChatSession = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("title", title)
+            if (!personaId.isNullOrBlank()) put("persona_id", personaId)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .post(body)
+            .build()
+        val o = json.parseToJsonElement(executeJson(req)).jsonObject["session"]!!.jsonObject
+        CloudChatSession(
+            id = o["id"]!!.jsonPrimitive.content,
+            personaId = o["persona_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" },
+            title = o["title"]?.jsonPrimitive?.contentOrNull ?: "新对话",
+            pinned = o["pinned"]?.jsonPrimitive?.booleanOrNull ?: false,
+            updatedAt = o["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }
+
+    suspend fun deleteChatSession(settings: UserSettings, sessionId: String) =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions/$sessionId")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .delete()
+                .build()
+            executeJson(req)
+        }
+
+    suspend fun fetchChatMessages(settings: UserSettings, sessionId: String): List<CloudChatMessage> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions/$sessionId/messages")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            val root = json.parseToJsonElement(executeJson(req)).jsonObject
+            (root["messages"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val o = el.jsonObject
+                CloudChatMessage(
+                    id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
+                    sessionId = o["session_id"]?.jsonPrimitive?.contentOrNull ?: sessionId,
+                    role = o["role"]?.jsonPrimitive?.contentOrNull ?: "assistant",
+                    content = o["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    htmlArtifact = o["html_artifact"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
+                    personaName = o["persona_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    modelUsed = o["model_used"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+            }
+        }
+
+    suspend fun sendChatMessage(
+        settings: UserSettings,
+        sessionId: String,
+        content: String,
+        personaId: String? = null,
+    ): Pair<CloudChatSession, Pair<CloudChatMessage, CloudChatMessage>> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("content", content)
+            if (!personaId.isNullOrBlank()) put("persona_id", personaId)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions/$sessionId/send")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .post(body)
+            .build()
+        val root = json.parseToJsonElement(executeJson(req)).jsonObject
+        val sObj = root["session"]!!.jsonObject
+        val uObj = root["user_message"]!!.jsonObject
+        val aObj = root["assistant_message"]!!.jsonObject
+        val sess = CloudChatSession(
+            id = sObj["id"]!!.jsonPrimitive.content,
+            personaId = sObj["persona_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" },
+            title = sObj["title"]?.jsonPrimitive?.contentOrNull ?: "新对话",
+            pinned = sObj["pinned"]?.jsonPrimitive?.booleanOrNull ?: false,
+            updatedAt = sObj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+        fun parseMsg(o: JsonObject) = CloudChatMessage(
+            id = o["id"]!!.jsonPrimitive.content,
+            sessionId = o["session_id"]?.jsonPrimitive?.contentOrNull ?: sessionId,
+            role = o["role"]?.jsonPrimitive?.contentOrNull ?: "assistant",
+            content = o["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            htmlArtifact = o["html_artifact"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
+            personaName = o["persona_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            modelUsed = o["model_used"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+        sess to (parseMsg(uObj) to parseMsg(aObj))
     }
 
     private fun extractJsonObject(raw: String): JsonObject {

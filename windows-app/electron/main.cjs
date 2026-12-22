@@ -2,6 +2,9 @@ const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, Menu } = require(
 const path = require('path');
 const fs = require('fs');
 
+// Allow 3D diorama procedural Web Audio (rain, thunder, Doppler passing car) without an extra iframe click
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));

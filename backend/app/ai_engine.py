@@ -207,6 +207,7 @@ async def _call_gemini_native(
     messages: list[dict[str, Any]],
     temperature: float = 0.2,
     thinking_level: str = "default",
+    json_mode: bool = True,
 ) -> str:
     """
     Native Google Gemini REST API (`.../v1beta/models/{model}:generateContent?key=...`).
@@ -244,8 +245,9 @@ async def _call_gemini_native(
 
     gen_cfg: dict[str, Any] = {
         "temperature": temperature,
-        "responseMimeType": "application/json",
     }
+    if json_mode:
+        gen_cfg["responseMimeType"] = "application/json"
     clean_level = (thinking_level or "default").strip().lower()
     if clean_level in {"minimal", "low", "medium", "high"}:
         gen_cfg["thinkingConfig"] = {"thinkingLevel": clean_level.upper()}
@@ -280,6 +282,7 @@ async def _call_openai_chat(
     override: DualLlmConfig,
     use_vision: bool = False,
     temperature: float = 0.2,
+    json_mode: bool = True,
 ) -> str:
     base_url, api_key, model, thinking_level = override.effective_ocr() if use_vision else override.effective_analysis()
     if not api_key:
@@ -293,6 +296,7 @@ async def _call_openai_chat(
             messages,
             temperature=temperature,
             thinking_level=thinking_level,
+            json_mode=json_mode,
         )
 
     url = f"{base_url}/chat/completions"
@@ -839,3 +843,116 @@ async def generate_annual_report(
         ),
         "used_live_llm": False,
     }
+
+
+def extract_html_artifact(text: str) -> str | None:
+    """
+    Detect and extract a standalone interactive HTML document emitted by an AI persona
+    (either inside a ```html ... ``` fenced block or raw <!DOCTYPE html>...</html>).
+    """
+    if not text:
+        return None
+    fenced = re.findall(r"```html\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+    for block in reversed(fenced):
+        candidate = block.strip()
+        if len(candidate) >= 60 and ("<html" in candidate.lower() or "<svg" in candidate.lower() or "<canvas" in candidate.lower() or "<script" in candidate.lower() or "<style" in candidate.lower()):
+            if "<html" not in candidate.lower():
+                candidate = (
+                    "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei UI',sans-serif;background:#0f141e;color:#f3efe8;}</style>"
+                    f"</head><body>{candidate}</body></html>"
+                )
+            return candidate
+    raw_doc = re.search(r"(<!DOCTYPE\s+html[\s\S]*?</html>)", text, flags=re.IGNORECASE)
+    if raw_doc:
+        return raw_doc.group(1).strip()
+    return None
+
+
+async def chat_with_persona(
+    *,
+    system_prompt: str,
+    render_mode: str,
+    history: list[dict[str, Any]],
+    user_text: str,
+    image_base64: str | None,
+    override: DualLlmConfig,
+    preferred_channel: str = "analysis",
+    temperature: float = 0.45,
+) -> dict[str, Any]:
+    """
+    Multi-turn Gemini-style Q&A engine supporting custom Admin preset prompts,
+    KaTeX mathematical formatting, multimodal image questions, and live interactive HTML artifacts.
+    """
+    use_vision = bool(image_base64) or preferred_channel == "ocr"
+    _, api_key, model, _ = override.effective_ocr() if use_vision else override.effective_analysis()
+
+    # If OCR channel has no key configured but analysis channel does (and no image), fallback cleanly
+    if not api_key and use_vision and not image_base64:
+        use_vision = False
+        _, api_key, model, _ = override.effective_analysis()
+
+    sys_parts = [system_prompt.strip()] if system_prompt.strip() else [
+        "你是研错策 AI 助教，擅长考研数学、408 计算机专业基础与各类学科的深度答疑。"
+    ]
+    sys_parts.append(
+        "数学公式请严格使用标准 LaTeX（行内用 $...$，独立公式用 $$...$$），不要使用双反斜杠转义命令。"
+    )
+    if render_mode == "interactive_html":
+        sys_parts.append(
+            "当用户要求画图、演示、可视化或交互式小工具/闯关演示时，请在回复末尾附带一个完整的单文件自包含 ```html ... ``` 代码块（含 <!DOCTYPE html>、内联 CSS 与原生 JS/SVG/Canvas，不依赖外部不可达 CDN，支持响应式缩放与清晰交互控件），前端会自动将其渲染为可交互画布。"
+        )
+    elif render_mode == "auto":
+        sys_parts.append(
+            "若问题非常适合用交互式图像、动态演示或小工具展示，可附带一个单文件自包含的 ```html ... ``` 代码块，前端会自动在沙箱中实时渲染交互。"
+        )
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
+    # Keep last 16 turns for rich multi-turn context without blowing token limits
+    for item in history[-16:]:
+        r = item.get("role", "user")
+        c = (item.get("content") or "").strip()
+        if c:
+            messages.append({"role": "assistant" if r == "assistant" else "user", "content": c})
+
+    if image_base64:
+        clean_b64 = image_base64.split(",", 1)[1] if "," in image_base64 else image_base64
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_text.strip() or "请解析图片中的题目并给出清晰解答。"},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{clean_b64}"}},
+                ],
+            }
+        )
+    else:
+        messages.append({"role": "user", "content": user_text.strip()})
+
+    try:
+        reply_text = await _call_openai_chat(
+            messages=messages,
+            override=override,
+            use_vision=use_vision,
+            temperature=temperature,
+            json_mode=False,
+        )
+        html_artifact = extract_html_artifact(reply_text)
+        return {
+            "content": reply_text.strip(),
+            "html_artifact": html_artifact,
+            "model_used": model,
+            "used_live_llm": True,
+        }
+    except Exception as exc:
+        err_msg = str(exc)[:180]
+        return {
+            "content": (
+                f"云端大模型调用暂不可达（`{err_msg}`）。\n\n"
+                "请管理员在「设置 → 云端双通道大模型配置」中检查通道 Base URL、API Key 与模型名称是否正确。"
+            ),
+            "html_artifact": None,
+            "model_used": model or "offline",
+            "used_live_llm": False,
+        }

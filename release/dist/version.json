@@ -1,15 +1,16 @@
 {
-    "versionCode":  11,
-    "versionName":  "1.0.10",
+    "versionCode":  12,
+    "versionName":  "1.0.11",
     "releaseDate":  "2026-12-22",
     "mandatory":  false,
     "changelog":  [
-                      "新增研错策 Windows 独立桌面端（3D 加油站 + 宽屏真题演练 + Ctrl+V 截图识题 + 自动更新）",
-                      "手机与电脑全自动实时双向同步（启动/切屏/收藏/复习/改目标院校均自动同步，再也不用手动点同步）",
-                      "补齐目标院校、考试倒计时、3D 天气与 FSRS 复习日志全量云端互通"
+                      "新增类 Gemini 网页端 AI 问答页，全端云端留存历史问答",
+                      "管理员可自由配置多套 AI 预设提示词、模型通道与交互式 HTML 画布模式",
+                      "实时沙箱渲染 AI 生成的交互式 HTML 教学页面（支持全屏与源码导出）",
+                      "3D 深夜加油站新增实时动态雨声（随雨量变化）、物理同步雷声与公路轿车立体声多普勒音效"
                   ],
-    "sha256":  "cfed44ac3ed629f1585402a8bd3e06cbdf3b42d2292e5e3e77d539f9a5275a2d",
-    "fileSizeBytes":  13340144,
+    "sha256":  "1d04b21b3480cda18dbac461a386ef6e5c04f8fccaf5708f5424768221d7322d",
+    "fileSizeBytes":  13376792,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

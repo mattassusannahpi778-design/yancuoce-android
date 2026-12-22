@@ -1817,7 +1817,271 @@ function triggerBoltNow() {
   flashLight.position.copy(U.uFlashDir.value).multiplyScalar(80);
   flashLight.shadow.needsUpdate = true;
   if (typeof strikeBolt === 'function') strikeBolt(U.uFlashDir.value);
+  if (typeof dioramaAudio !== 'undefined') dioramaAudio.playThunder(0.75 + 0.25 * fx.curRain);
 }
+
+// ── 程序化 3D 环境音效引擎（动态雨量雨声 + 同步物理雷声 + 公路轿车多普勒音效） ──
+const dioramaAudio = (() => {
+  let ctx = null;
+  let masterGain = null;
+  let drizzleGain = null, canopyGain = null, downpourGain = null, windGain = null;
+  let carGain = null, carPan = null, carSprayFilter = null, carOsc1 = null, carOsc2 = null;
+  let brownBuf = null, whiteBuf = null;
+  let enabled = true;
+  let started = false;
+  let dropTimer = 0;
+
+  function makeNoiseBuffer(ac, seconds, type) {
+    const len = Math.floor(ac.sampleRate * seconds);
+    const buf = ac.createBuffer(2, len, ac.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      if (type === 'white') {
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      } else if (type === 'pink') {
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + w * 0.0555179;
+          b1 = 0.99332 * b1 + w * 0.0750759;
+          b2 = 0.96900 * b2 + w * 0.1538520;
+          b3 = 0.86650 * b3 + w * 0.3104856;
+          b4 = 0.55000 * b4 + w * 0.5329522;
+          b5 = -0.7616 * b5 - w * 0.0168980;
+          data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.048;
+          b6 = w * 0.115926;
+        }
+      } else {
+        let lastOut = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          lastOut = (lastOut + 0.024 * w) / 1.024;
+          data[i] = clamp(lastOut * 3.4, -1, 1);
+        }
+      }
+    }
+    return buf;
+  }
+
+  function makeLoopSource(ac, buf) {
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.start(0);
+    return src;
+  }
+
+  function init() {
+    if (started) {
+      if (ctx && ctx.state === 'suspended' && enabled && !fx.paused) {
+        ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      ctx = new AC();
+      started = true;
+      masterGain = ctx.createGain();
+      masterGain.gain.value = enabled && !fx.paused ? 0.58 : 0.0;
+      masterGain.connect(ctx.destination);
+
+      const pinkBuf = makeNoiseBuffer(ctx, 4.0, 'pink');
+      whiteBuf = makeNoiseBuffer(ctx, 3.0, 'white');
+      brownBuf = makeNoiseBuffer(ctx, 5.0, 'brown');
+
+      // 1. 轻雨 / 细雨底噪
+      const s1 = makeLoopSource(ctx, pinkBuf);
+      const f1 = ctx.createBiquadFilter();
+      f1.type = 'bandpass'; f1.frequency.value = 1150; f1.Q.value = 0.55;
+      drizzleGain = ctx.createGain(); drizzleGain.gain.value = 0.22;
+      s1.connect(f1); f1.connect(drizzleGain); drizzleGain.connect(masterGain);
+
+      // 2. 中雨铁皮雨棚质感
+      const s2 = makeLoopSource(ctx, whiteBuf);
+      const f2 = ctx.createBiquadFilter();
+      f2.type = 'bandpass'; f2.frequency.value = 2400; f2.Q.value = 0.8;
+      canopyGain = ctx.createGain(); canopyGain.gain.value = 0.08;
+      s2.connect(f2); f2.connect(canopyGain); canopyGain.connect(masterGain);
+
+      // 3. 暴雨厚重低频雨幕
+      const s3 = makeLoopSource(ctx, brownBuf);
+      const f3 = ctx.createBiquadFilter();
+      f3.type = 'lowpass'; f3.frequency.value = 340;
+      downpourGain = ctx.createGain(); downpourGain.gain.value = 0.14;
+      s3.connect(f3); f3.connect(downpourGain); downpourGain.connect(masterGain);
+
+      // 4. 暴雨夜风扫频调制
+      const s4 = makeLoopSource(ctx, pinkBuf);
+      const f4 = ctx.createBiquadFilter();
+      f4.type = 'bandpass'; f4.frequency.value = 540; f4.Q.value = 2.6;
+      const windLfo = ctx.createOscillator();
+      windLfo.frequency.value = 0.14;
+      const windLfoGain = ctx.createGain();
+      windLfoGain.gain.value = 190;
+      windLfo.connect(windLfoGain); windLfoGain.connect(f4.frequency);
+      windLfo.start();
+      windGain = ctx.createGain(); windGain.gain.value = 0.06;
+      s4.connect(f4); f4.connect(windGain); windGain.connect(masterGain);
+
+      // 5. 公路行驶轿车：湿滑路面胎噪 + 低沉引擎 + 3D 立体声多普勒声像
+      carPan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      carGain = ctx.createGain(); carGain.gain.value = 0.0;
+      if (carPan) {
+        carGain.connect(carPan); carPan.connect(masterGain);
+      } else {
+        carGain.connect(masterGain);
+      }
+      const sCar = makeLoopSource(ctx, whiteBuf);
+      carSprayFilter = ctx.createBiquadFilter();
+      carSprayFilter.type = 'bandpass'; carSprayFilter.frequency.value = 720; carSprayFilter.Q.value = 1.15;
+      const spraySubGain = ctx.createGain(); spraySubGain.gain.value = 0.42;
+      sCar.connect(carSprayFilter); carSprayFilter.connect(spraySubGain); spraySubGain.connect(carGain);
+
+      carOsc1 = ctx.createOscillator(); carOsc1.type = 'sawtooth'; carOsc1.frequency.value = 72;
+      carOsc2 = ctx.createOscillator(); carOsc2.type = 'triangle'; carOsc2.frequency.value = 108;
+      const engFilter = ctx.createBiquadFilter();
+      engFilter.type = 'lowpass'; engFilter.frequency.value = 195;
+      const engGain = ctx.createGain(); engGain.gain.value = 0.16;
+      carOsc1.connect(engFilter); carOsc2.connect(engFilter);
+      engFilter.connect(engGain); engGain.connect(carGain);
+      carOsc1.start(); carOsc2.start();
+    } catch (e) {
+      started = false;
+    }
+  }
+
+  function playDroplet(rScale) {
+    if (!ctx || !masterGain || !enabled || fx.paused || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    const baseFreq = 950 + Math.random() * 1450;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.38, now + 0.028);
+    const vol = (0.014 + 0.016 * (1 - rScale)) * (0.6 + 0.4 * Math.random());
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.04);
+  }
+
+  function playThunder(strength = 0.9) {
+    if (!enabled || fx.paused) return;
+    if (!ctx) init();
+    if (!ctx || !masterGain || ctx.state !== 'running' || !brownBuf || !whiteBuf) return;
+    const delay = 0.18 + Math.random() * 0.28;
+    const t0 = ctx.currentTime + delay;
+
+    // 闪电撕裂瞬态声（Crack）
+    const crack = ctx.createBufferSource();
+    crack.buffer = whiteBuf;
+    const cf = ctx.createBiquadFilter();
+    cf.type = 'bandpass'; cf.frequency.setValueAtTime(920, t0);
+    cf.frequency.exponentialRampToValueAtTime(240, t0 + 0.35);
+    cf.Q.value = 0.9;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.0001, t0);
+    cg.gain.linearRampToValueAtTime(0.28 * strength, t0 + 0.025);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+    crack.connect(cf); cf.connect(cg); cg.connect(masterGain);
+    crack.start(t0); crack.stop(t0 + 0.5);
+
+    // 远空滚雷低频轰鸣（Rolling Sub-Bass Rumble）
+    const rumble = ctx.createBufferSource();
+    rumble.buffer = brownBuf;
+    const rf = ctx.createBiquadFilter();
+    rf.type = 'lowpass';
+    rf.frequency.setValueAtTime(165, t0);
+    rf.frequency.exponentialRampToValueAtTime(68, t0 + 3.6);
+    const rg = ctx.createGain();
+    rg.gain.setValueAtTime(0.0001, t0);
+    rg.gain.linearRampToValueAtTime(0.72 * strength, t0 + 0.18);
+    rg.gain.linearRampToValueAtTime(0.32 * strength, t0 + 0.85);
+    rg.gain.linearRampToValueAtTime(0.46 * strength, t0 + 1.35);
+    rg.gain.exponentialRampToValueAtTime(0.0001, t0 + 4.1);
+    rumble.connect(rf); rf.connect(rg); rg.connect(masterGain);
+    rumble.start(t0); rumble.stop(t0 + 4.2);
+  }
+
+  function playCarChirp() {
+    if (!ctx || !masterGain || !enabled || fx.paused || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    [0, 0.12].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1480, now + offset);
+      g.gain.setValueAtTime(0.0001, now + offset);
+      g.gain.linearRampToValueAtTime(0.06, now + offset + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.075);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now + offset); osc.stop(now + offset + 0.085);
+    });
+  }
+
+  function update(dt, rScale, carX, carDir, carOn) {
+    if (!ctx || !masterGain || !started) return;
+    const now = ctx.currentTime;
+    const targetMaster = enabled && !fx.paused ? 0.58 : 0.0;
+    masterGain.gain.setTargetAtTime(targetMaster, now, 0.18);
+    if (!enabled || fx.paused || ctx.state !== 'running') return;
+
+    // 随雨量大小平滑混音（细雨 -> 中雨 -> 暴雨倾盆）
+    const drizzleVol = 0.14 + 0.24 * rScale;
+    const canopyVol = 0.02 + 0.20 * Math.pow(rScale, 1.35);
+    const downpourVol = 0.04 + 0.42 * Math.pow(rScale, 1.75);
+    const windVol = Math.max(0, (rScale - 0.42)) * 0.26;
+    drizzleGain.gain.setTargetAtTime(drizzleVol, now, 0.25);
+    canopyGain.gain.setTargetAtTime(canopyVol, now, 0.25);
+    downpourGain.gain.setTargetAtTime(downpourVol, now, 0.25);
+    windGain.gain.setTargetAtTime(windVol, now, 0.35);
+
+    // 屋檐雨滴声：小雨时稀疏清晰，大雨时更密集
+    dropTimer -= dt;
+    if (dropTimer <= 0) {
+      playDroplet(rScale);
+      dropTimer = (0.14 + Math.random() * 0.45) * (1.45 - 0.85 * rScale);
+    }
+
+    // 公路轿车多普勒驶过声（越靠近加油站中心越清晰，左右声道平滑移动）
+    const normX = clamp(carX / HALF, -1.25, 1.25);
+    const proximity = carOn > 0 ? Math.exp(-normX * normX * 2.2) : 0;
+    const wetRoadMul = 0.65 + 0.55 * rScale;
+    carGain.gain.setTargetAtTime(proximity * 0.26 * wetRoadMul, now, 0.06);
+    if (carPan) {
+      carPan.pan.setTargetAtTime(clamp(normX * 0.85, -0.9, 0.9), now, 0.05);
+    }
+    // 驶近音调略高、驶离音调略低（物理多普勒频移）
+    const approaching = -(normX * carDir);
+    const doppler = 1.0 + clamp(approaching, -1, 1) * 0.14;
+    carSprayFilter.frequency.setTargetAtTime(680 * doppler, now, 0.06);
+    carOsc1.frequency.setTargetAtTime(72 * doppler, now, 0.06);
+    carOsc2.frequency.setTargetAtTime(108 * doppler, now, 0.06);
+  }
+
+  function setEnabled(val) {
+    enabled = !!val;
+    if (enabled) init();
+    if (ctx && masterGain) {
+      masterGain.gain.setTargetAtTime(enabled && !fx.paused ? 0.58 : 0.0, ctx.currentTime, 0.14);
+      if (enabled && !fx.paused && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    }
+  }
+
+  // 浏览器/WebView 首次用户交互时自动激活音频上下文；若宿主已放行自动播放（Electron/Android WebView）则立即开声
+  const unlock = () => { if (enabled) init(); };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+  setTimeout(() => { if (enabled && !fx.paused) init(); }, 450);
+
+  return { init, update, playThunder, playCarChirp, setEnabled, isEnabled: () => enabled };
+})();
 
 // ── 3D 建筑点击碰撞盒（Raycaster）+ 极简悬浮指示锚点 ──
 const hitMeshes = [];
@@ -1853,7 +2117,7 @@ for (const hm of hitMeshes) {
 }
 
 function triggerHotspot(id) {
-  if (id === 'car') fx.carFlash = 1.2;
+  if (id === 'car') { fx.carFlash = 1.2; dioramaAudio.playCarChirp(); }
   else if (id === 'pump') fx.fuelBoost = 1.8;
   else if (id === 'sign') fx.signPulse = 1.2;
   else if (id === 'store') fx.storePulse = 1.2;
@@ -2059,6 +2323,7 @@ function update(t, dt) {
   U.uBoxMin.value[3].set(drive.x - 2.0, 0, lane - 0.9);
   U.uBoxMax.value[3].set(drive.x + 2.0, 1.48, lane + 0.9);
   U.uCarPos.value.set(drive.x, lane, drive.dir, edge);
+  dioramaAudio.update(dt, rScale, drive.x, drive.dir, on);
 
   // 闪电：雨势越大越频繁；支持用户随时一键召雷
   if (flash.t0 < 0 && t > flash.next) {
@@ -2160,10 +2425,12 @@ window.triggerCarFlash = () => { fx.carFlash = 1.4; };
 window.resetDioramaCamera = () => { resetView(true); };
 window.toggleAutoRotate = () => { controls.autoRotate = !controls.autoRotate; return controls.autoRotate; };
 window.setShowPins = (show) => { appState.showPins = !!show; updatePinStyles(); };
+window.setDioramaAudioEnabled = (val) => { dioramaAudio.setEnabled(val); };
 window.setDioramaPaused = (paused) => {
   const p = !!paused;
   if (fx.paused === p) return;
   fx.paused = p;
+  dioramaAudio.setEnabled(dioramaAudio.isEnabled());
   if (!p) {
     last = performance.now();
     fx.rafId = requestAnimationFrame(frame);
@@ -2215,6 +2482,7 @@ window.addEventListener('message', (evt) => {
   else if (msg.type === 'diorama:zoom') window.zoomDiorama && window.zoomDiorama(msg.factor);
   else if (msg.type === 'diorama:lightning') window.triggerLightning();
   else if (msg.type === 'diorama:reset') window.resetDioramaCamera();
+  else if (msg.type === 'diorama:audio') window.setDioramaAudioEnabled(msg.enabled);
   else if (msg.type === 'diorama:focus' && typeof window.focusDioramaHotspot === 'function') {
     window.focusDioramaHotspot(msg.id);
   }

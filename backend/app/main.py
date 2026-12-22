@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -34,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .ai_engine import (
     DualLlmConfig,
+    chat_with_persona,
     classify_mistake,
     diagnose_mistake,
     extract_question_from_image,
@@ -44,7 +46,10 @@ from .ai_engine import (
 from .auth import create_access_token, get_current_user, hash_password, require_admin, verify_password
 from .config import settings
 from .database import (
+    AiPersona,
     AnnualReportRecord,
+    ChatMessage,
+    ChatSession,
     ExamPaper,
     ExamQuestion,
     Mistake,
@@ -125,12 +130,101 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
     )
 
 
+async def seed_default_personas(db: AsyncSession) -> None:
+    """Seed starter AI personas once; Admin can freely edit, add, or delete any persona anytime."""
+    existing = (await db.execute(select(AiPersona))).scalars().all()
+    if existing:
+        return
+    starters = [
+        AiPersona(
+            id="persona-kaoyan-tutor",
+            name="考研全科深度导师",
+            description="数学真题推导、408 底层原理解析与命题陷阱拆解",
+            icon_key="sparkles",
+            system_prompt=(
+                "你是「研错策」首席考研辅导专家，精通考研数学（一/二/三）与 408 计算机学科专业基础。\n"
+                "回答原则：\n"
+                "1. 先用一句话直击核心思路与考点归属；\n"
+                "2. 分步严谨推导，所有公式使用标准 KaTeX LaTeX；\n"
+                "3. 末尾单独标注【高频易错陷阱】与【一题多解/提速技巧】。"
+            ),
+            render_mode="auto",
+            preferred_channel="analysis",
+            temperature=0.35,
+            starter_prompts_json=json.dumps(
+                [
+                    "帮我总结二重积分极坐标定限的 4 种必考坑点",
+                    "408 操作系统 PV 信号量如何彻底避免死锁？给一套万能模板",
+                    "线性代数二次型正交化与配方法什么时候该选哪一种？",
+                ],
+                ensure_ascii=False,
+            ),
+            sort_order=10,
+            is_active=True,
+            created_by="system",
+        ),
+        AiPersona(
+            id="persona-interactive-canvas",
+            name="交互式 HTML 教学画板",
+            description="把抽象公式、积分区域、算法流程或闯关测验画成可交互 HTML",
+            icon_key="code",
+            system_prompt=(
+                "你是顶级交互式教学可视化工程师，擅长把复杂的考研数学几何直观、物理过程、408 算法/数据结构或互动闯关测验做成美观、精致、可直接操作的单文件 HTML 互动页面。\n"
+                "每次回答请先给出 3~5 行精炼文字要点，随后必须输出一个完整的 ```html ... ``` 单文件代码（深色或纸质高对比度现代排版，内联 CSS + 原生 Canvas/SVG/JS，带滑块、按钮或分步演示交互，零外部 CDN 依赖）。"
+            ),
+            render_mode="interactive_html",
+            preferred_channel="analysis",
+            temperature=0.5,
+            starter_prompts_json=json.dumps(
+                [
+                    "画一个可拖拽调节参数的偏心圆极坐标二重积分区域交互演示",
+                    "做一个二叉树前/中/后序遍历与线索化的单步动画交互画板",
+                    "把「微分中值定理构造辅助函数」做成一个 5 关互动闯关小游戏",
+                ],
+                ensure_ascii=False,
+            ),
+            sort_order=20,
+            is_active=True,
+            created_by="system",
+        ),
+        AiPersona(
+            id="persona-408-coach",
+            name="408 硬核源码与真题教练",
+            description="数据结构、计组、OS、计网大题评分点与代码模板精讲",
+            icon_key="cpu",
+            system_prompt=(
+                "你是 408 计算机考研命题研究专家，回答数据结构、计算机组成原理、操作系统、计算机网络问题时：\n"
+                "1. 算法题给出最优时间/空间复杂度、清晰 C/C++ 伪代码与边界用例；\n"
+                "2. 计组/OS/计网题画出清晰的步骤表、状态转移或地址拆分结构；\n"
+                "3. 严格对照 408 真题踩分点给出答题话术。"
+            ),
+            render_mode="auto",
+            preferred_channel="analysis",
+            temperature=0.35,
+            starter_prompts_json=json.dumps(
+                [
+                    "Cache 组相联映射的地址划分、标记位与有效位计算全流程",
+                    "TCP 拥塞控制慢开始、拥塞避免与快重传快恢复画图讲解",
+                    "写出 408 统考标准的高分 C 语言双向链表/快排划分模板",
+                ],
+                ensure_ascii=False,
+            ),
+            sort_order=30,
+            is_active=True,
+            created_by="system",
+        ),
+    ]
+    db.add_all(starters)
+    await db.commit()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
     async with AsyncSessionLocal() as db:
         await seed_exam_papers(db)
         await seed_default_admin(db)
+        await seed_default_personas(db)
         await sync_static_exam_images(db)
     yield
 
@@ -1775,3 +1869,365 @@ async def ota_download(filename: str):
                 part.unlink(missing_ok=True)
 
     return StreamingResponse(_stream_and_cache(), media_type=media_type, headers=headers)
+
+
+# ---------------------------------------------------------------------------
+# Gemini-Style AI Q&A Assistant: Admin Preset Personas & Cloud Chat History
+# ---------------------------------------------------------------------------
+class PersonaUpsertRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    description: str = ""
+    icon_key: str = "sparkles"
+    system_prompt: str = ""
+    render_mode: str = "auto"  # auto | markdown | interactive_html
+    preferred_channel: str = "analysis"  # analysis | ocr
+    temperature: float = 0.45
+    starter_prompts: list[str] = Field(default_factory=list)
+    sort_order: int = 100
+    is_active: bool = True
+
+
+class CreateChatSessionRequest(BaseModel):
+    title: str = "新对话"
+    persona_id: str | None = None
+
+
+class UpdateChatSessionRequest(BaseModel):
+    title: str | None = None
+    pinned: bool | None = None
+    persona_id: str | None = None
+
+
+class SendChatMessageRequest(BaseModel):
+    content: str = ""
+    image_base64: str | None = None
+    persona_id: str | None = None
+    channel_override: str | None = None  # analysis | ocr
+
+
+def _serialize_persona(p: AiPersona) -> dict[str, Any]:
+    try:
+        starters = json.loads(p.starter_prompts_json or "[]")
+        if not isinstance(starters, list):
+            starters = []
+    except Exception:
+        starters = []
+    return {
+        "id": p.id,
+        "name": p.name,
+        "description": p.description or "",
+        "icon_key": p.icon_key or "sparkles",
+        "system_prompt": p.system_prompt or "",
+        "render_mode": p.render_mode or "auto",
+        "preferred_channel": p.preferred_channel or "analysis",
+        "temperature": float(p.temperature if p.temperature is not None else 0.45),
+        "starter_prompts": [str(x) for x in starters if str(x).strip()],
+        "sort_order": int(p.sort_order or 100),
+        "is_active": bool(p.is_active),
+        "updated_at": _iso(p.updated_at),
+    }
+
+
+def _serialize_chat_session(s: ChatSession) -> dict[str, Any]:
+    return {
+        "id": s.id,
+        "persona_id": s.persona_id,
+        "title": s.title or "新对话",
+        "pinned": bool(s.pinned),
+        "created_at": _iso(s.created_at),
+        "updated_at": _iso(s.updated_at),
+    }
+
+
+def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
+    return {
+        "id": m.id,
+        "session_id": m.session_id,
+        "role": m.role,
+        "content": m.content or "",
+        "image_base64": m.image_base64,
+        "html_artifact": m.html_artifact,
+        "persona_name": m.persona_name or "",
+        "model_used": m.model_used or "",
+        "created_at": _iso(m.created_at),
+    }
+
+
+@app.get("/api/v1/chat/personas")
+async def list_chat_personas(
+    include_inactive: bool = False,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await seed_default_personas(db)
+    stmt = select(AiPersona).order_by(AiPersona.sort_order, AiPersona.name)
+    if not (include_inactive and user.role == "admin"):
+        stmt = stmt.where(AiPersona.is_active == True)  # noqa: E712
+    rows = (await db.execute(stmt)).scalars().all()
+    return {"personas": [_serialize_persona(p) for p in rows]}
+
+
+@app.post("/api/v1/admin/personas")
+async def admin_create_persona(
+    req: PersonaUpsertRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    p = AiPersona(
+        id=f"persona-{uuid.uuid4().hex[:10]}",
+        name=req.name.strip()[:128],
+        description=req.description.strip()[:256],
+        icon_key=(req.icon_key or "sparkles").strip()[:32],
+        system_prompt=req.system_prompt.strip(),
+        render_mode=req.render_mode if req.render_mode in {"auto", "markdown", "interactive_html"} else "auto",
+        preferred_channel=req.preferred_channel if req.preferred_channel in {"analysis", "ocr"} else "analysis",
+        temperature=max(0.0, min(1.5, float(req.temperature))),
+        starter_prompts_json=json.dumps([x.strip() for x in req.starter_prompts if x.strip()], ensure_ascii=False),
+        sort_order=int(req.sort_order),
+        is_active=bool(req.is_active),
+        created_by=admin.username,
+        updated_at=utcnow(),
+    )
+    db.add(p)
+    await db.commit()
+    return {"persona": _serialize_persona(p)}
+
+
+@app.put("/api/v1/admin/personas/{persona_id}")
+async def admin_update_persona(
+    persona_id: str,
+    req: PersonaUpsertRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    p = (await db.execute(select(AiPersona).where(AiPersona.id == persona_id))).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(status_code=404, detail="AI 角色预设不存在")
+    p.name = req.name.strip()[:128]
+    p.description = req.description.strip()[:256]
+    p.icon_key = (req.icon_key or "sparkles").strip()[:32]
+    p.system_prompt = req.system_prompt.strip()
+    p.render_mode = req.render_mode if req.render_mode in {"auto", "markdown", "interactive_html"} else "auto"
+    p.preferred_channel = req.preferred_channel if req.preferred_channel in {"analysis", "ocr"} else "analysis"
+    p.temperature = max(0.0, min(1.5, float(req.temperature)))
+    p.starter_prompts_json = json.dumps([x.strip() for x in req.starter_prompts if x.strip()], ensure_ascii=False)
+    p.sort_order = int(req.sort_order)
+    p.is_active = bool(req.is_active)
+    p.updated_at = utcnow()
+    await db.commit()
+    return {"persona": _serialize_persona(p)}
+
+
+@app.delete("/api/v1/admin/personas/{persona_id}")
+async def admin_delete_persona(
+    persona_id: str,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await db.execute(delete(AiPersona).where(AiPersona.id == persona_id))
+    await db.commit()
+    return {"status": "deleted", "persona_id": persona_id}
+
+
+@app.get("/api/v1/chat/sessions")
+async def list_chat_sessions(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(ChatSession)
+            .where(ChatSession.user_id == user.id, ChatSession.deleted == False)  # noqa: E712
+            .order_by(desc(ChatSession.pinned), desc(ChatSession.updated_at))
+        )
+    ).scalars().all()
+    return {"sessions": [_serialize_chat_session(s) for s in rows]}
+
+
+@app.post("/api/v1/chat/sessions")
+async def create_chat_session(
+    req: CreateChatSessionRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = utcnow()
+    s = ChatSession(
+        id=f"chat-{uuid.uuid4().hex[:12]}",
+        user_id=user.id,
+        persona_id=req.persona_id,
+        title=(req.title or "新对话").strip()[:120] or "新对话",
+        pinned=False,
+        created_at=now,
+        updated_at=now,
+        deleted=False,
+    )
+    db.add(s)
+    await db.commit()
+    return {"session": _serialize_chat_session(s)}
+
+
+@app.patch("/api/v1/chat/sessions/{session_id}")
+async def update_chat_session(
+    session_id: str,
+    req: UpdateChatSessionRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    s = (
+        await db.execute(
+            select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if s is None or s.deleted:
+        raise HTTPException(status_code=404, detail="对话不存在")
+    if req.title is not None and req.title.strip():
+        s.title = req.title.strip()[:120]
+    if req.pinned is not None:
+        s.pinned = bool(req.pinned)
+    if req.persona_id is not None:
+        s.persona_id = req.persona_id
+    s.updated_at = utcnow()
+    await db.commit()
+    return {"session": _serialize_chat_session(s)}
+
+
+@app.delete("/api/v1/chat/sessions/{session_id}")
+async def delete_chat_session(
+    session_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    s = (
+        await db.execute(
+            select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if s is not None:
+        s.deleted = True
+        s.updated_at = utcnow()
+        await db.commit()
+    return {"status": "deleted", "session_id": session_id}
+
+
+@app.get("/api/v1/chat/sessions/{session_id}/messages")
+async def get_chat_messages(
+    session_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    s = (
+        await db.execute(
+            select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if s is None or s.deleted:
+        raise HTTPException(status_code=404, detail="对话不存在")
+    msgs = (
+        await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id, ChatMessage.user_id == user.id)
+            .order_by(ChatMessage.created_at)
+        )
+    ).scalars().all()
+    return {
+        "session": _serialize_chat_session(s),
+        "messages": [_serialize_chat_message(m) for m in msgs],
+    }
+
+
+@app.post("/api/v1/chat/sessions/{session_id}/send")
+async def send_chat_message(
+    session_id: str,
+    req: SendChatMessageRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    dual_cfg: DualLlmConfig = Depends(_resolve_dual_llm_config),
+):
+    text = (req.content or "").strip()
+    if not text and not req.image_base64:
+        raise HTTPException(status_code=400, detail="请输入问题或上传图片")
+
+    s = (
+        await db.execute(
+            select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if s is None or s.deleted:
+        raise HTTPException(status_code=404, detail="对话不存在")
+
+    # Resolve active persona
+    pid = req.persona_id or s.persona_id
+    persona: AiPersona | None = None
+    if pid:
+        persona = (await db.execute(select(AiPersona).where(AiPersona.id == pid))).scalar_one_or_none()
+    if persona is None:
+        await seed_default_personas(db)
+        persona = (
+            await db.execute(select(AiPersona).where(AiPersona.is_active == True).order_by(AiPersona.sort_order))  # noqa: E712
+        ).scalars().first()
+    if persona is not None:
+        s.persona_id = persona.id
+
+    prior_rows = (
+        await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id, ChatMessage.user_id == user.id)
+            .order_by(ChatMessage.created_at)
+        )
+    ).scalars().all()
+    history_dicts = [{"role": m.role, "content": m.content} for m in prior_rows]
+
+    now_u = utcnow()
+    user_msg = ChatMessage(
+        id=f"cmsg-{uuid.uuid4().hex[:12]}",
+        session_id=session_id,
+        user_id=user.id,
+        role="user",
+        content=text,
+        image_base64=req.image_base64,
+        persona_name=persona.name if persona else "",
+        created_at=now_u,
+    )
+    db.add(user_msg)
+
+    # Auto-title session from the first user prompt (just like Gemini web!)
+    if len(prior_rows) == 0 and (not s.title or s.title == "新对话"):
+        clean_title = re.sub(r"\s+", " ", text or "识图问答").strip()
+        s.title = clean_title[:28] + ("…" if len(clean_title) > 28 else "")
+
+    await db.flush()
+
+    channel = req.channel_override or (persona.preferred_channel if persona else "analysis")
+    ai_res = await chat_with_persona(
+        system_prompt=persona.system_prompt if persona else "",
+        render_mode=persona.render_mode if persona else "auto",
+        history=history_dicts,
+        user_text=text,
+        image_base64=req.image_base64,
+        override=dual_cfg,
+        preferred_channel=channel,
+        temperature=float(persona.temperature if persona else 0.45),
+    )
+
+    now_a = utcnow()
+    ai_msg = ChatMessage(
+        id=f"cmsg-{uuid.uuid4().hex[:12]}",
+        session_id=session_id,
+        user_id=user.id,
+        role="assistant",
+        content=ai_res["content"],
+        html_artifact=ai_res.get("html_artifact"),
+        persona_name=persona.name if persona else "AI 助教",
+        model_used=ai_res.get("model_used", ""),
+        created_at=now_a,
+    )
+    db.add(ai_msg)
+    s.updated_at = now_a
+    await db.commit()
+
+    return {
+        "session": _serialize_chat_session(s),
+        "user_message": _serialize_chat_message(user_msg),
+        "assistant_message": _serialize_chat_message(ai_msg),
+        "used_live_llm": ai_res.get("used_live_llm", False),
+    }

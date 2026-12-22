@@ -256,6 +256,7 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                                 ) {
                                     WorkspaceHubScreen(
                                         settings = settings,
+                                        api = viewModel.repo.api,
                                         exams = exams,
                                         allQuestions = allQuestions,
                                         mistakes = mistakes,

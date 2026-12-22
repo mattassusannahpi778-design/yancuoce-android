@@ -1,6 +1,9 @@
 import type {
   AdminDualLlmConfig,
+  AiPersona,
   AnnualReport,
+  ChatMessage,
+  ChatSession,
   CollectMistakeResponse,
   DiagnosisResult,
   ExamPaper,
@@ -383,4 +386,127 @@ export async function fetchAdminLlmModels(
       timeoutMs: 25000,
     }
   );
+}
+
+// ── Gemini-Style AI Q&A Personas & Cloud Chat History ──
+export async function fetchChatPersonas(baseUrl: string, token: string, includeInactive = false): Promise<AiPersona[]> {
+  const qs = includeInactive ? '?include_inactive=true' : '';
+  const data = await apiRequest<{ personas: AiPersona[] }>(baseUrl, `/api/v1/chat/personas${qs}`, {
+    token,
+    timeoutMs: 15000,
+  });
+  return data.personas || [];
+}
+
+export async function adminCreatePersona(
+  baseUrl: string,
+  token: string,
+  payload: Omit<AiPersona, 'id' | 'updated_at'>
+) {
+  return apiRequest<{ persona: AiPersona }>(baseUrl, '/api/v1/admin/personas', {
+    method: 'POST',
+    token,
+    body: payload,
+    timeoutMs: 20000,
+  });
+}
+
+export async function adminUpdatePersona(
+  baseUrl: string,
+  token: string,
+  personaId: string,
+  payload: Omit<AiPersona, 'id' | 'updated_at'>
+) {
+  return apiRequest<{ persona: AiPersona }>(
+    baseUrl,
+    `/api/v1/admin/personas/${encodeURIComponent(personaId)}`,
+    {
+      method: 'PUT',
+      token,
+      body: payload,
+      timeoutMs: 20000,
+    }
+  );
+}
+
+export async function adminDeletePersona(baseUrl: string, token: string, personaId: string) {
+  return apiRequest<{ status: string }>(
+    baseUrl,
+    `/api/v1/admin/personas/${encodeURIComponent(personaId)}`,
+    { method: 'DELETE', token, timeoutMs: 15000 }
+  );
+}
+
+export async function fetchChatSessions(baseUrl: string, token: string): Promise<ChatSession[]> {
+  const data = await apiRequest<{ sessions: ChatSession[] }>(baseUrl, '/api/v1/chat/sessions', {
+    token,
+    timeoutMs: 15000,
+  });
+  return data.sessions || [];
+}
+
+export async function createChatSession(
+  baseUrl: string,
+  token: string,
+  payload: { title?: string; persona_id?: string | null } = {}
+) {
+  return apiRequest<{ session: ChatSession }>(baseUrl, '/api/v1/chat/sessions', {
+    method: 'POST',
+    token,
+    body: payload,
+    timeoutMs: 15000,
+  });
+}
+
+export async function updateChatSession(
+  baseUrl: string,
+  token: string,
+  sessionId: string,
+  payload: { title?: string; pinned?: boolean; persona_id?: string | null }
+) {
+  return apiRequest<{ session: ChatSession }>(
+    baseUrl,
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'PATCH', token, body: payload, timeoutMs: 15000 }
+  );
+}
+
+export async function deleteChatSession(baseUrl: string, token: string, sessionId: string) {
+  return apiRequest<{ status: string }>(
+    baseUrl,
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE', token, timeoutMs: 15000 }
+  );
+}
+
+export async function fetchChatMessages(baseUrl: string, token: string, sessionId: string) {
+  return apiRequest<{ session: ChatSession; messages: ChatMessage[] }>(
+    baseUrl,
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+    { token, timeoutMs: 20000 }
+  );
+}
+
+export async function sendChatMessage(
+  baseUrl: string,
+  token: string,
+  sessionId: string,
+  payload: {
+    content: string;
+    image_base64?: string | null;
+    persona_id?: string | null;
+    channel_override?: 'analysis' | 'ocr' | null;
+  }
+) {
+  return apiRequest<{
+    session: ChatSession;
+    user_message: ChatMessage;
+    assistant_message: ChatMessage;
+    used_live_llm: boolean;
+  }>(baseUrl, `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/send`, {
+    method: 'POST',
+    token,
+    body: payload,
+    timeoutMs: 120000,
+  });
 }

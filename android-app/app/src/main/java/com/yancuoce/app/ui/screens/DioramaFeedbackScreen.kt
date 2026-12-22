@@ -39,6 +39,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -169,6 +171,7 @@ fun DioramaFeedbackScreen(
     var isWebReady by remember { mutableStateOf(false) }
     var isAppResumed by remember { mutableStateOf(true) }
     var showPins by remember { mutableStateOf(true) }
+    var audioEnabled by remember { mutableStateOf(true) }
     var activeHotspot by remember { mutableStateOf<String?>(null) }
 
     val stateJson = remember(
@@ -427,6 +430,16 @@ fun DioramaFeedbackScreen(
 
             // Right: Restrained 36dp Circular Glass Micro-Interaction Controls
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassIconButton(
+                    icon = if (audioEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+                    tint = if (audioEnabled) MintGlow else InkSubtle,
+                    contentDescription = "开关环境音效",
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        audioEnabled = !audioEnabled
+                        webViewRef?.evaluateJavascript("window.setDioramaAudioEnabled && window.setDioramaAudioEnabled($audioEnabled);", null)
+                    },
+                )
                 GlassIconButton(
                     icon = Icons.Outlined.Bolt,
                     tint = AmberGlow,
