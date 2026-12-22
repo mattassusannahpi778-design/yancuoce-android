@@ -1,14 +1,12 @@
 {
-    "versionCode":  9,
-    "versionName":  "1.0.8",
+    "versionCode":  10,
+    "versionName":  "1.0.9",
     "releaseDate":  "2026-12-22",
     "mandatory":  false,
     "changelog":  [
-                      "彻底根治选择题选项横向挤压变形与拥挤问题：重构KaTeX离线渲染器为JS实测动态高度+禁用宽视口缩放，选择题升级为独立徽章卡片排版",
-                      "全量清洗913道真题中误写在公式外的双反斜杠换行、裸公式与未闭合美元符，同步升级前端实时自愈引擎",
-                      "从原真题PDF精准裁切提取全部17幅高清原题示意图（支持点击放大），并为拍照录题新增白底扫描增强引擎，精准保留408/电路/机械/数学复杂原图"
+                      "修复进入真题试卷或题型专题后侧滑返回直接退出 App 的问题：补全全链路系统返回手势拦截（试卷内侧滑返回上一级真题列表、工作台侧滑返回反馈页、首页防误触二次确认退出）"
                   ],
-    "sha256":  "7bdade0420a7419bc6c1b950908c72ad9e58968b364c00dbfbc9128a471dd639",
+    "sha256":  "10a60b8e3371c58dbf837e6976b231299771cdb5ec3124f18e4aaaefa7e1cb29",
     "fileSizeBytes":  13340144,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

@@ -1,5 +1,6 @@
 package com.yancuoce.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -509,6 +510,9 @@ private fun ExamPracticeView(
     var showSolution by remember(currentIndex) { mutableStateOf(false) }
     var wrongNote by remember(currentIndex) { mutableStateOf("") }
     var zoomImageUrl by remember { mutableStateOf<String?>(null) }
+
+    // Intercept system edge-swipe / back button so it cleanly returns to the exam list instead of exiting the app
+    BackHandler(onBack = onBack)
 
     val question = questions.getOrNull(currentIndex)
     val options = remember(question?.optionsJson) {

@@ -2,6 +2,7 @@ package com.yancuoce.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -178,6 +179,30 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
                     val continuousFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                         .coerceIn(0f, 1f)
+                    var allowExitOnNextBack by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(allowExitOnNextBack) {
+                        if (allowExitOnNextBack) {
+                            delay(2000L)
+                            allowExitOnNextBack = false
+                        }
+                    }
+
+                    // Page 2 (功能) back -> smoothly return to Page 1 (反馈)
+                    // (Inner BackHandler inside ExamPracticeView takes higher priority and returns to exam list!)
+                    BackHandler(enabled = pagerState.currentPage != 0) {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(0)
+                        }
+                    }
+
+                    // Page 1 (反馈) back -> require double-back within 2s so accidental edge swipes never exit app
+                    BackHandler(enabled = pagerState.currentPage == 0 && !allowExitOnNextBack) {
+                        allowExitOnNextBack = true
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("再返回一次退出研错策")
+                        }
+                    }
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         HorizontalPager(
