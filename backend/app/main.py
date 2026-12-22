@@ -1644,24 +1644,35 @@ def _compute_file_sha256(path: Path) -> str:
     return h.hexdigest().lower()
 
 
-async def _fetch_github_latest_manifest() -> dict[str, Any] | None:
+async def _fetch_github_latest_manifest(force_refresh: bool = False) -> dict[str, Any] | None:
     now = time.monotonic()
     cached = _GITHUB_OTA_CACHE.get("manifest")
-    if cached is not None and (now - float(_GITHUB_OTA_CACHE.get("fetched_at", 0.0))) < 60.0:
+    if not force_refresh and cached is not None and (now - float(_GITHUB_OTA_CACHE.get("fetched_at", 0.0))) < 30.0:
         return cached
-    url = f"https://github.com/{settings.ota_github_repo}/releases/latest/download/version.json"
-    try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=4.5) as client:
-            resp = await client.get(url)
-            if resp.status_code == 200:
-                text = resp.content.decode("utf-8-sig", errors="replace")
-                data = json.loads(text)
-                if isinstance(data, dict) and "versionCode" in data:
-                    _GITHUB_OTA_CACHE["fetched_at"] = now
-                    _GITHUB_OTA_CACHE["manifest"] = data
-                    return data
-    except Exception:
-        pass
+    urls = [
+        f"https://github.com/{settings.ota_github_repo}/releases/latest/download/version.json",
+        f"https://raw.githubusercontent.com/{settings.ota_github_repo}/main/release/dist/version.json",
+    ]
+    async with httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(10.0, read=12.0)) as client:
+        for url in urls:
+            try:
+                resp = await client.get(url)
+                if resp.status_code == 200:
+                    text = resp.content.decode("utf-8-sig", errors="replace")
+                    data = json.loads(text)
+                    if isinstance(data, dict) and "versionCode" in data:
+                        _GITHUB_OTA_CACHE["fetched_at"] = now
+                        _GITHUB_OTA_CACHE["manifest"] = data
+                        try:
+                            cache_manifest = _writable_ota_dir() / "version.json"
+                            existing = _read_manifest_file(cache_manifest)
+                            if existing is None or int(data.get("versionCode", 0)) >= int(existing.get("versionCode", 0)):
+                                cache_manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                        except Exception:
+                            pass
+                        return data
+            except Exception:
+                continue
     return cached
 
 
