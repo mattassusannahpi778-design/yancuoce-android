@@ -8,8 +8,9 @@
   "scripts": {
     "dev": "vite",
     "build:web": "tsc --noEmit && vite build",
+    "clean:win": "node -e \"const fs=require('fs'),p='release-win';if(fs.existsSync(p))for(const f of fs.readdirSync(p))if(/^(yancuoce-desktop-.*|builder-debug\\.yml)$/.test(f))fs.rmSync(p+'/'+f,{force:true})\"",
     "electron:start": "electron .",
-    "pack:win": "npm run build:web && electron-builder --win nsis portable --x64",
+    "pack:win": "npm run clean:win && npm run build:web && electron-builder --win nsis portable --x64",
     "pack:dir": "npm run build:web && electron-builder --win dir --x64"
   },
   "dependencies": {

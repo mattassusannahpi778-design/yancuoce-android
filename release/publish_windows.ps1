@@ -19,9 +19,10 @@ if ([string]::IsNullOrWhiteSpace($Tag)) { $Tag = "v$ver" }
 Write-Host "=== 构建研错策 Windows 桌面端 v$ver ===" -ForegroundColor Cyan
 Push-Location $WinDir
 $env:ELECTRON_BUILDER_CACHE = "D:\electron_builder_cache"
-$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
+Remove-Item Env:ELECTRON_BUILDER_BINARIES_MIRROR -ErrorAction SilentlyContinue
 $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
 
+npm run clean:win
 npm run build:web
 if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
 npx.cmd electron-builder --win nsis portable --x64
