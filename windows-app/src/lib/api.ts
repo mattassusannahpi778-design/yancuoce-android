@@ -359,6 +359,9 @@ export async function updateAdminLlmConfig(
     analysis_api_key: string;
     analysis_model: string;
     analysis_thinking_level: string;
+    chat_base_url?: string;
+    chat_api_key?: string;
+    chat_models?: Array<{ model: string; label?: string; thinking_level: string }>;
   }
 ) {
   return apiRequest<Record<string, unknown>>(baseUrl, '/api/v1/admin/llm-config', {
@@ -372,7 +375,7 @@ export async function updateAdminLlmConfig(
 export async function fetchAdminLlmModels(
   baseUrl: string,
   token: string,
-  channel: 'ocr' | 'analysis',
+  channel: 'ocr' | 'analysis' | 'chat',
   baseUrlInput: string,
   apiKeyInput: string
 ) {
@@ -388,7 +391,17 @@ export async function fetchAdminLlmModels(
   );
 }
 
-// ── Gemini-Style AI Q&A Personas & Cloud Chat History ──
+// ── AI Q&A Channel 3 Models, Modes & Cloud Chat History ──
+export async function fetchChatModels(
+  baseUrl: string,
+  token: string
+): Promise<{ models: Array<{ model: string; label: string }>; default_model: string; channel_configured: boolean }> {
+  return apiRequest<{
+    models: Array<{ model: string; label: string }>;
+    default_model: string;
+    channel_configured: boolean;
+  }>(baseUrl, '/api/v1/chat/models', { token, timeoutMs: 15000 });
+}
 export async function fetchChatPersonas(baseUrl: string, token: string, includeInactive = false): Promise<AiPersona[]> {
   const qs = includeInactive ? '?include_inactive=true' : '';
   const data = await apiRequest<{ personas: AiPersona[] }>(baseUrl, `/api/v1/chat/personas${qs}`, {
@@ -495,7 +508,8 @@ export async function sendChatMessage(
     content: string;
     image_base64?: string | null;
     persona_id?: string | null;
-    channel_override?: 'analysis' | 'ocr' | null;
+    model_name?: string | null;
+    channel_override?: 'chat' | 'analysis' | 'ocr' | null;
   }
 ) {
   return apiRequest<{

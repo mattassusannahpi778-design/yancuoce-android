@@ -183,6 +183,17 @@ export interface OcrExtractionResult {
   used_live_llm: boolean;
 }
 
+export interface AdminChatModelEntry {
+  model: string;
+  label: string;
+  thinking_level: string;
+}
+
+export interface ChatModelOption {
+  model: string;
+  label: string;
+}
+
 export interface AdminDualLlmConfig {
   ocr_base_url: string;
   ocr_api_key_masked: string;
@@ -194,6 +205,10 @@ export interface AdminDualLlmConfig {
   analysis_has_key: boolean;
   analysis_model: string;
   analysis_thinking_level: string;
+  chat_base_url: string;
+  chat_api_key_masked: string;
+  chat_has_key: boolean;
+  chat_models: AdminChatModelEntry[];
 }
 
 export interface DiagnosisResult {
@@ -219,7 +234,7 @@ export interface AiPersona {
   icon_key: string;
   system_prompt: string;
   render_mode: 'auto' | 'markdown' | 'interactive_html';
-  preferred_channel: 'analysis' | 'ocr';
+  preferred_channel: 'chat' | 'analysis' | 'ocr';
   temperature: number;
   starter_prompts: string[];
   sort_order: number;

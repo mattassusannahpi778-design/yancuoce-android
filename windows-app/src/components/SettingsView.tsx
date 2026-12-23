@@ -4,12 +4,14 @@ import {
   Download,
   KeyRound,
   LogOut,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { AdminDualLlmConfig, UpdaterStatus, UserProfile } from '../types';
+import type { AdminChatModelEntry, AdminDualLlmConfig, UpdaterStatus, UserProfile } from '../types';
 import {
   fetchAdminLlmModels,
   getAdminLlmConfig,
@@ -71,10 +73,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [anaThinking, setAnaThinking] = useState('medium');
   const [anaModels, setAnaModels] = useState<string[]>([]);
   const [fetchingAna, setFetchingAna] = useState(false);
+
+  // Channel 3: Multi-model AI Q&A pool (per-model thinking_level)
+  const [chatUrl, setChatUrl] = useState('');
+  const [chatKey, setChatKey] = useState('');
+  const [chatEnabledModels, setChatEnabledModels] = useState<AdminChatModelEntry[]>([]);
+  const [chatFetchedModels, setChatFetchedModels] = useState<string[]>([]);
+  const [customChatModel, setCustomChatModel] = useState('');
+  const [fetchingChat, setFetchingChat] = useState(false);
   const [savingLlm, setSavingLlm] = useState(false);
 
-  // Admin Annual Report publisher
-  const [reportYear, setReportYear] = useState(String(new Date().getFullYear()));
+  // Admin Annual Report publisher — always dynamically targets the current calendar year!
+  const currentYear = new Date().getFullYear();
   const [reportTarget, setReportTarget] = useState('');
   const [publishingReport, setPublishingReport] = useState(false);
 
@@ -94,6 +104,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setAnaUrl(cfg.analysis_base_url || '');
         setAnaModel(cfg.analysis_model || '');
         setAnaThinking(cfg.analysis_thinking_level || 'medium');
+        setChatUrl(cfg.chat_base_url || '');
+        setChatEnabledModels(Array.isArray(cfg.chat_models) ? cfg.chat_models : []);
       })
       .catch(() => {});
   }, [isAdmin, cloudBaseUrl, authToken]);
@@ -114,27 +126,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleFetchModels = async (channel: 'ocr' | 'analysis') => {
-    const isOcr = channel === 'ocr';
-    if (isOcr) setFetchingOcr(true);
+  const handleFetchModels = async (channel: 'ocr' | 'analysis' | 'chat') => {
+    if (channel === 'ocr') setFetchingOcr(true);
+    else if (channel === 'chat') setFetchingChat(true);
     else setFetchingAna(true);
     try {
-      const res = await fetchAdminLlmModels(
-        cloudBaseUrl,
-        authToken,
-        channel,
-        isOcr ? ocrUrl : anaUrl,
-        (isOcr ? ocrKey : anaKey).trim() || '__SAVED__'
-      );
-      if (isOcr) setOcrModels(res.models);
+      const targetUrl = channel === 'ocr' ? ocrUrl : channel === 'chat' ? chatUrl : anaUrl;
+      const targetKey = (channel === 'ocr' ? ocrKey : channel === 'chat' ? chatKey : anaKey).trim() || '__SAVED__';
+      const res = await fetchAdminLlmModels(cloudBaseUrl, authToken, channel, targetUrl, targetKey);
+      if (channel === 'ocr') setOcrModels(res.models);
+      else if (channel === 'chat') setChatFetchedModels(res.models);
       else setAnaModels(res.models);
       onToast(`已自动拉取 ${res.models.length} 个可用模型`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '拉取模型列表失败');
     } finally {
-      if (isOcr) setFetchingOcr(false);
+      if (channel === 'ocr') setFetchingOcr(false);
+      else if (channel === 'chat') setFetchingChat(false);
       else setFetchingAna(false);
     }
+  };
+
+  const toggleChatModel = (modelId: string) => {
+    const clean = modelId.trim();
+    if (!clean) return;
+    setChatEnabledModels((prev) => {
+      if (prev.some((x) => x.model === clean)) {
+        return prev.filter((x) => x.model !== clean);
+      }
+      return [...prev, { model: clean, label: clean, thinking_level: 'default' }];
+    });
+  };
+
+  const handleAddCustomChatModel = () => {
+    const clean = customChatModel.trim();
+    if (!clean) return;
+    setChatEnabledModels((prev) =>
+      prev.some((x) => x.model === clean)
+        ? prev
+        : [...prev, { model: clean, label: clean, thinking_level: 'default' }]
+    );
+    setCustomChatModel('');
   };
 
   const handleSaveLlm = async () => {
@@ -149,12 +181,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         analysis_api_key: anaKey.trim(),
         analysis_model: anaModel.trim(),
         analysis_thinking_level: anaThinking,
+        chat_base_url: chatUrl.trim(),
+        chat_api_key: chatKey.trim(),
+        chat_models: chatEnabledModels,
       });
       setOcrKey('');
       setAnaKey('');
+      setChatKey('');
       const refreshed = await getAdminLlmConfig(cloudBaseUrl, authToken);
       setLlmCfg(refreshed);
-      onToast('云端双通道大模型配置已热更新，手机端与桌面端立即生效');
+      setChatEnabledModels(Array.isArray(refreshed.chat_models) ? refreshed.chat_models : []);
+      onToast('云端三通道大模型配置已热更新，手机端与桌面端立即生效');
     } catch (err) {
       onToast(err instanceof Error ? err.message : '保存模型配置失败');
     } finally {
@@ -165,7 +202,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handlePublishReport = async () => {
     setPublishingReport(true);
     try {
-      await onPublishAnnualReports(Number(reportYear) || 2026, reportTarget.trim() || undefined);
+      await onPublishAnnualReports(currentYear, reportTarget.trim() || undefined);
     } finally {
       setPublishingReport(false);
     }
@@ -317,13 +354,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </form>
         </section>
 
-        {/* Strictly Admin-Only Dual-Channel Cloud LLM Control Center */}
+        {/* Strictly Admin-Only Three-Channel Cloud LLM Control Center */}
         {isAdmin && (
           <section className="card" style={{ padding: 22, borderColor: 'color-mix(in srgb, var(--cobalt) 35%, var(--hairline))' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 16 }}>
                 <ShieldCheck size={18} color="var(--cobalt)" />
-                云端双通道大模型配置（仅管理员可见）
+                云端三通道大模型配置（仅管理员可见）
               </div>
               <span className="badge badge-jade">密钥仅存香港服务端，客户端零明文</span>
             </div>
@@ -449,6 +486,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="field-label">思考强度（Thinking Level）</label>
                   <select className="select" value={anaThinking} onChange={(e) => setAnaThinking(e.target.value)}>
                     <option value="default">default（模型默认）</option>
+                    <option value="minimal">minimal（极低）</option>
                     <option value="low">low</option>
                     <option value="medium">medium（归类分析推荐）</option>
                     <option value="high">high</option>
@@ -457,37 +495,199 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {/* Channel 3: Multi-model AI Q&A Pool */}
+            <div
+              style={{
+                marginTop: 16,
+                padding: 16,
+                borderRadius: 12,
+                background: 'var(--paper-canvas)',
+                border: '1px solid var(--hairline)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ochre)' }}>
+                  通道三：AI 问答专用通道（多模型可选 + 逐模型绑定思考强度）
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                  在问答页顶部供用户自由切换以下已启用模型；用户选定模型后，后端自动映射你为该模型配置的思考强度。
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="field-label">问答通道 API Base URL</label>
+                  <input
+                    className="input"
+                    value={chatUrl}
+                    onChange={(e) => setChatUrl(e.target.value)}
+                    placeholder="https://generativelanguage.googleapis.com/v1beta"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">
+                    问答通道 API Key（服务端状态：{llmCfg?.chat_has_key ? `已配置 ${llmCfg.chat_api_key_masked}` : '未配置'}）
+                  </label>
+                  <input
+                    type="password"
+                    className="input"
+                    value={chatKey}
+                    onChange={(e) => setChatKey(e.target.value)}
+                    placeholder={llmCfg?.chat_has_key ? '留空保持当前密钥，或输入新密钥覆盖' : '输入问答通道 API Key'}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <label className="field-label">添加模型 ID（或点击右侧自动拉取列表多选）</label>
+                  <input
+                    className="input"
+                    value={customChatModel}
+                    onChange={(e) => setCustomChatModel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomChatModel();
+                      }
+                    }}
+                    placeholder="如 gemini-2.5-pro / deepseek-reasoner"
+                  />
+                </div>
+                <button type="button" className="btn btn-sm" onClick={handleAddCustomChatModel}>
+                  <Plus size={13} />
+                  添加模型
+                </button>
+                <button type="button" className="btn btn-sm" disabled={fetchingChat} onClick={() => handleFetchModels('chat')}>
+                  <RefreshCw size={13} className={fetchingChat ? 'spin' : ''} />
+                  拉取模型
+                </button>
+              </div>
+
+              {chatFetchedModels.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                    点击下方模型快速勾选 / 取消启用（可多选）：
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, maxHeight: 110, overflowY: 'auto' }}>
+                    {chatFetchedModels.map((m) => {
+                      const active = chatEnabledModels.some((x) => x.model === m);
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          className="btn btn-sm"
+                          style={{
+                            padding: '3px 9px',
+                            fontSize: 11.5,
+                            background: active ? 'var(--cobalt)' : 'var(--paper-elevated)',
+                            color: active ? '#FFF' : 'var(--ink-primary)',
+                          }}
+                          onClick={() => toggleChatModel(m)}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {m}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Enabled models list with per-model Thinking Level */}
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)', marginBottom: 6 }}>
+                  已启用的问答模型列表（{chatEnabledModels.length} 个）
+                </div>
+                {chatEnabledModels.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                    尚未添加模型（未配置时问答页将临时回退到通道二模型）。
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {chatEnabledModels.map((entry) => (
+                      <div
+                        key={entry.model}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '8px 12px',
+                          borderRadius: 9,
+                          background: 'var(--paper-elevated)',
+                          border: '1px solid var(--hairline)',
+                        }}
+                      >
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>{entry.model}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>思考强度</span>
+                          <select
+                            className="select"
+                            style={{ width: 130, padding: '4px 8px', fontSize: 12 }}
+                            value={entry.thinking_level}
+                            onChange={(e) => {
+                              const nextLevel = e.target.value;
+                              setChatEnabledModels((prev) =>
+                                prev.map((x) =>
+                                  x.model === entry.model ? { ...x, thinking_level: nextLevel } : x
+                                )
+                              );
+                            }}
+                          >
+                            <option value="default">默认</option>
+                            <option value="minimal">极低 (minimal)</option>
+                            <option value="low">低 (low)</option>
+                            <option value="medium">中 (medium)</option>
+                            <option value="high">高 (high)</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="移除模型"
+                            style={{ color: 'var(--seal-vermilion)' }}
+                            onClick={() => setChatEnabledModels((prev) => prev.filter((x) => x.model !== entry.model))}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
               <button type="button" className="btn btn-primary" disabled={savingLlm} onClick={handleSaveLlm}>
                 <KeyRound size={15} />
-                {savingLlm ? '保存并热更新中…' : '保存云端双通道配置'}
+                {savingLlm ? '保存并热更新中…' : '保存云端三通道配置'}
               </button>
             </div>
           </section>
         )}
 
-        {/* Strictly Admin-Only Annual Report Publisher */}
+        {/* Strictly Admin-Only Current-Year Annual Report Publisher */}
         {isAdmin && (
           <section className="card" style={{ padding: 20 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15, marginBottom: 6 }}>
               <Sparkles size={17} color="var(--ochre)" />
-              签发年度学习总结报告（仅管理员控制）
+              年度学习报告签发台（仅管理员）
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 14 }}>
-              调用通道二大模型基于每位用户严格留存的全年学习时长与错题档案生成专属年度总结，签发后用户方可在加油机面板查阅。
+              调用通道二大模型，严格仅读取 <strong>{currentYear} 年当年（{currentYear}-01-01 至 {currentYear}-12-31）</strong>的在线时长、错题与复习记录，绝不与往年数据混淆；签发后用户可在加油机面板查阅。
             </div>
             <div style={{ display: 'flex', gap: 10, alignItems: 'end', flexWrap: 'wrap' }}>
-              <div style={{ width: 130 }}>
-                <label className="field-label">报告年份</label>
-                <input className="input tnum" type="number" value={reportYear} onChange={(e) => setReportYear(e.target.value)} />
-              </div>
-              <div style={{ flex: 1, minWidth: 220 }}>
-                <label className="field-label">指定用户名（留空则为全部用户批量签发）</label>
+              <div style={{ flex: 1, minWidth: 240 }}>
+                <label className="field-label">指定用户名（留空则为全部用户统一签发）</label>
                 <input className="input" value={reportTarget} onChange={(e) => setReportTarget(e.target.value)} placeholder="留空表示全部用户" />
               </div>
               <button type="button" className="btn btn-seal" disabled={publishingReport} onClick={handlePublishReport}>
                 <Sparkles size={14} />
-                {publishingReport ? '正在调用通道二生成…' : '签发年度学习报告'}
+                {publishingReport ? '正在调用通道二生成…' : `签发今年（${currentYear}年）年度报告`}
               </button>
             </div>
           </section>

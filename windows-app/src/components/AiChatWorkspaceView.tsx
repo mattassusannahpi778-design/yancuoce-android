@@ -3,11 +3,11 @@ import {
   Check,
   Code2,
   Copy,
-  Cpu,
   Download,
   Edit3,
   Eye,
   ImagePlus,
+  ListChecks,
   Maximize2,
   MessageSquare,
   PanelLeftClose,
@@ -22,14 +22,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AiPersona, ChatMessage, ChatSession, UserProfile } from '../types';
+import type { AiPersona, ChatMessage, ChatModelOption, ChatSession, UserProfile } from '../types';
 import {
-  adminCreatePersona,
-  adminDeletePersona,
   adminUpdatePersona,
   createChatSession,
   deleteChatSession,
   fetchChatMessages,
+  fetchChatModels,
   fetchChatPersonas,
   fetchChatSessions,
   sendChatMessage,
@@ -45,29 +44,37 @@ interface AiChatWorkspaceViewProps {
   onToast: (msg: string) => void;
 }
 
-function extractClientHtmlArtifact(content: string): string | null {
-  if (!content) return null;
-  const re = /```html\s*([\s\S]*?)```/gi;
-  let last: string | null = null;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
-    const block = (m[1] || '').trim();
-    if (block.length >= 60) last = block;
-  }
-  if (last) {
-    if (!/<html/i.test(last)) {
-      return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei UI',sans-serif;background:#0f141e;color:#f3efe8;}</style></head><body>${last}</body></html>`;
-    }
-    return last;
-  }
-  const raw = content.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
-  return raw ? raw[1].trim() : null;
-}
-
-function stripLargeHtmlFenceForProse(content: string, hasArtifact: boolean): string {
-  if (!hasArtifact) return content;
-  return content.replace(/```html\s*[\s\S]*?```/gi, '\n> *(下方已为你实时渲染交互式 HTML 画布，可点击「查看源码」或「全屏交互」)*\n').trim();
-}
+const DEFAULT_TWO_MODES: AiPersona[] = [
+  {
+    id: 'mode-standard',
+    name: '常规模式',
+    icon_key: 'sparkles',
+    description: '不附加任何预设提示词，直接请求所选云端模型，由模型原样自由作答。',
+    system_prompt: '',
+    render_mode: 'markdown',
+    preferred_channel: 'chat',
+    temperature: 0.7,
+    starter_prompts: [],
+    sort_order: 10,
+    is_active: true,
+    updated_at: '',
+  },
+  {
+    id: 'mode-concise',
+    name: '简介重点模式',
+    icon_key: 'list',
+    description:
+      '采用 answer-me-with-html 精简结构化提示词：结论先行、分块拆解、表格与步骤提炼核心重点、剔除废话，无需 HTML 沙箱直接输出高密度要点。',
+    system_prompt: '',
+    render_mode: 'markdown',
+    preferred_channel: 'chat',
+    temperature: 0.35,
+    starter_prompts: [],
+    sort_order: 20,
+    is_active: true,
+    updated_at: '',
+  },
+];
 
 const HtmlArtifactCard: React.FC<{
   html: string;
@@ -82,7 +89,7 @@ const HtmlArtifactCard: React.FC<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `yancuoce-interactive-${Date.now()}.html`;
+    a.download = `yancuoce-preview-${Date.now()}.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -102,73 +109,57 @@ const HtmlArtifactCard: React.FC<{
         border: '1px solid var(--hairline)',
         background: 'var(--paper-elevated)',
         overflow: 'hidden',
-        boxShadow: '0 8px 28px rgba(0, 0, 0, 0.08)',
       }}
     >
       <div
         style={{
-          padding: '9px 14px',
+          padding: '8px 12px',
           borderBottom: '1px solid var(--hairline)',
           background: 'var(--paper-recessed)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 10,
+          gap: 8,
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="badge badge-cobalt">
-            <Sparkles size={11.5} />
-            实时交互 HTML 画布
-          </span>
-          <div style={{ display: 'inline-flex', gap: 4 }}>
-            <button
-              type="button"
-              className={`btn btn-sm ${tab === 'preview' ? 'btn-primary' : ''}`}
-              onClick={() => setTab('preview')}
-            >
-              <Eye size={12.5} />
-              交互预览
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${tab === 'code' ? 'btn-primary' : ''}`}
-              onClick={() => setTab('code')}
-            >
-              <Code2 size={12.5} />
-              查看源码
-            </button>
-          </div>
+        <div style={{ display: 'inline-flex', gap: 4 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${tab === 'preview' ? 'btn-primary' : ''}`}
+            onClick={() => setTab('preview')}
+          >
+            <Eye size={12.5} />
+            预览
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${tab === 'code' ? 'btn-primary' : ''}`}
+            onClick={() => setTab('code')}
+          >
+            <Code2 size={12.5} />
+            源码
+          </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {tab === 'preview' && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="重置画布状态"
-              onClick={() => setReloadKey((k) => k + 1)}
-            >
+            <button type="button" className="btn btn-sm" onClick={() => setReloadKey((k) => k + 1)}>
               <RotateCcw size={12.5} />
               重置
             </button>
           )}
           <button type="button" className="btn btn-sm" onClick={handleCopy}>
             {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
-            {copied ? '已复制' : '复制代码'}
+            {copied ? '已复制' : '复制'}
           </button>
           <button type="button" className="btn btn-sm" onClick={handleDownload}>
             <Download size={12.5} />
-            下载 HTML
+            下载
           </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => onFullscreen(html)}
-          >
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => onFullscreen(html)}>
             <Maximize2 size={12.5} />
-            全屏交互
+            全屏
           </button>
         </div>
       </div>
@@ -177,15 +168,9 @@ const HtmlArtifactCard: React.FC<{
         <iframe
           key={reloadKey}
           srcDoc={html}
-          title="AI 交互式 HTML 画布"
+          title="HTML 预览"
           sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
-          style={{
-            width: '100%',
-            height: 460,
-            border: 'none',
-            display: 'block',
-            background: '#0F141E',
-          }}
+          style={{ width: '100%', height: 420, border: 'none', display: 'block', background: '#0F141E' }}
         />
       ) : (
         <pre
@@ -193,7 +178,7 @@ const HtmlArtifactCard: React.FC<{
           style={{
             margin: 0,
             padding: 16,
-            maxHeight: 420,
+            maxHeight: 400,
             fontFamily: 'var(--font-mono)',
             fontSize: 12,
             lineHeight: 1.6,
@@ -209,63 +194,6 @@ const HtmlArtifactCard: React.FC<{
   );
 };
 
-const FALLBACK_STARTER_PERSONAS: AiPersona[] = [
-  {
-    id: 'preview-tutor',
-    name: '考研全科深度导师',
-    icon_key: 'sparkles',
-    description: '数学 / 408 / 专业课严谨推导，按「核心考点 → 分步推导 → 易错陷阱 → 举一反三」输出。',
-    system_prompt: '你是考研全科深度导师，擅长数学与 408 推导。',
-    render_mode: 'auto',
-    preferred_channel: 'analysis',
-    temperature: 0.35,
-    starter_prompts: [
-      '用反例讲透二重积分换序时积分区域边界容易画错的地方',
-      '总结 408 操作系统 PV 信号量防死锁建模的通用模板',
-      '帮我对比中值定理辅助函数构造的 4 种高频套路',
-    ],
-    sort_order: 10,
-    is_active: true,
-    updated_at: '',
-  },
-  {
-    id: 'preview-html',
-    name: '交互式 HTML 教学画板',
-    icon_key: 'code',
-    description: '将抽象定理、数据结构、函数图像或算法流程直接画成可拖拽交互的单文件 HTML 画布。',
-    system_prompt: '你是交互式可视化教学设计师，会输出单文件交互式 HTML 教学画布。',
-    render_mode: 'interactive_html',
-    preferred_channel: 'analysis',
-    temperature: 0.55,
-    starter_prompts: [
-      '画一个可拖拽偏心圆边界的二重积分极坐标定限交互演示',
-      '做一个带单步动画的 AVL 树 LL/RR/LR/RL 旋转交互模拟器',
-      '生成一个可调参数的二阶常系数微分方程阻尼振动交互图',
-    ],
-    sort_order: 20,
-    is_active: true,
-    updated_at: '',
-  },
-  {
-    id: 'preview-408',
-    name: '408 硬核源码与真题教练',
-    icon_key: 'cpu',
-    description: '专注数据结构、计组、操作系统与计网：直接给真题级代码模板、时空复杂度与边界陷阱。',
-    system_prompt: '你是 408 专业课教练，聚焦数据结构、计组、OS 与计网。',
-    render_mode: 'markdown',
-    preferred_channel: 'analysis',
-    temperature: 0.3,
-    starter_prompts: [
-      '手写 408 考场满分风格的链表原地逆置与快慢指针找中点',
-      '把计组 Cache 组相联地址划分的位宽公式推导一遍',
-      '画一张 TCP 拥塞控制慢开始/拥塞避免/快恢复状态转换表',
-    ],
-    sort_order: 30,
-    is_active: true,
-    updated_at: '',
-  },
-];
-
 export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   cloudBaseUrl,
   authToken,
@@ -275,10 +203,13 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   const isAdmin = user.role === 'admin';
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [searchText, setSearchText] = useState('');
-  const [cloudNeedsUpdate, setCloudNeedsUpdate] = useState(false);
 
-  const [personas, setPersonas] = useState<AiPersona[]>(FALLBACK_STARTER_PERSONAS);
-  const [activePersonaId, setActivePersonaId] = useState<string>(FALLBACK_STARTER_PERSONAS[0].id);
+  const [modes, setModes] = useState<AiPersona[]>(DEFAULT_TWO_MODES);
+  const [activeModeId, setActiveModeId] = useState<string>(DEFAULT_TWO_MODES[0].id);
+
+  const [chatModels, setChatModels] = useState<ChatModelOption[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string>('');
+
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -289,48 +220,48 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   const [sending, setSending] = useState(false);
   const [fullscreenHtml, setFullscreenHtml] = useState<string | null>(null);
 
-  // Admin Persona Manager modal state
-  const [personaModalOpen, setPersonaModalOpen] = useState(false);
-  const [editingPersona, setEditingPersona] = useState<AiPersona | null>(null);
-  const [pName, setPName] = useState('');
-  const [pDesc, setPDesc] = useState('');
-  const [pPrompt, setPPrompt] = useState('');
-  const [pRenderMode, setPRenderMode] = useState<'auto' | 'markdown' | 'interactive_html'>('auto');
-  const [pChannel, setPChannel] = useState<'analysis' | 'ocr'>('analysis');
-  const [pTemp, setPTemp] = useState('0.45');
-  const [pStarters, setPStarters] = useState('');
-  const [pSaving, setPSaving] = useState(false);
+  // Optional Admin prompt viewer/editor for the two modes
+  const [promptModalOpen, setPromptModalOpen] = useState(false);
+  const [editingMode, setEditingMode] = useState<AiPersona | null>(null);
+  const [editDesc, setEditDesc] = useState('');
+  const [editPrompt, setEditPrompt] = useState('');
+  const [editTemp, setEditTemp] = useState('0.35');
+  const [savingPrompt, setSavingPrompt] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const loadPersonasAndSessions = useCallback(async () => {
+  const loadWorkspaceData = useCallback(async () => {
     try {
-      const [pList, sList] = await Promise.all([
-        fetchChatPersonas(cloudBaseUrl, authToken, isAdmin),
+      const [pList, sList, mRes] = await Promise.all([
+        fetchChatPersonas(cloudBaseUrl, authToken, false),
         fetchChatSessions(cloudBaseUrl, authToken),
+        fetchChatModels(cloudBaseUrl, authToken).catch(() => ({
+          models: [],
+          default_model: '',
+          channel_configured: false,
+        })),
       ]);
-      setCloudNeedsUpdate(false);
-      setPersonas(pList);
-      setSessions(sList);
-      setActivePersonaId((prev) => {
-        if (prev && pList.some((x) => x.id === prev)) return prev;
-        return pList.find((x) => x.is_active)?.id || pList[0]?.id || '';
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '加载 AI 问答历史失败';
-      if (/404|Not Found/i.test(msg)) {
-        setCloudNeedsUpdate(true);
-        setPersonas(FALLBACK_STARTER_PERSONAS);
-        setActivePersonaId((prev) => prev || FALLBACK_STARTER_PERSONAS[0].id);
-      } else {
-        onToast(msg);
+
+      const twoModes = pList.slice(0, 2);
+      if (twoModes.length > 0) {
+        setModes(twoModes);
+        setActiveModeId((prev) => (twoModes.some((x) => x.id === prev) ? prev : twoModes[0].id));
       }
+      setSessions(sList);
+      setChatModels(mRes.models || []);
+      setSelectedModel((prev) => {
+        if (prev && (mRes.models || []).some((x) => x.model === prev)) return prev;
+        return mRes.default_model || mRes.models?.[0]?.model || '';
+      });
+    } catch {
+      // Keep clean default 2-mode UI if server is still restarting
+      setModes(DEFAULT_TWO_MODES);
     }
-  }, [cloudBaseUrl, authToken, isAdmin, onToast]);
+  }, [cloudBaseUrl, authToken]);
 
   useEffect(() => {
-    loadPersonasAndSessions();
-  }, [loadPersonasAndSessions]);
+    loadWorkspaceData();
+  }, [loadWorkspaceData]);
 
   useEffect(() => {
     if (!activeSessionId) {
@@ -341,21 +272,19 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
     fetchChatMessages(cloudBaseUrl, authToken, activeSessionId)
       .then((res) => {
         setMessages(res.messages || []);
-        if (res.session.persona_id) {
-          setActivePersonaId(res.session.persona_id);
+        if (res.session.persona_id && modes.some((m) => m.id === res.session.persona_id)) {
+          setActiveModeId(res.session.persona_id);
         }
       })
       .catch((err) => onToast(err instanceof Error ? err.message : '加载对话消息失败'))
       .finally(() => setLoadingMessages(false));
-  }, [activeSessionId, cloudBaseUrl, authToken, onToast]);
+  }, [activeSessionId, cloudBaseUrl, authToken, modes, onToast]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, sending]);
 
-  const activePersonas = useMemo(() => personas.filter((p) => p.is_active), [personas]);
-  const currentPersona =
-    activePersonas.find((p) => p.id === activePersonaId) || activePersonas[0] || null;
+  const currentMode = modes.find((m) => m.id === activeModeId) || modes[0];
 
   const filteredSessions = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -401,14 +330,14 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
     }
   };
 
-  const handleSend = async (overridePrompt?: string) => {
-    const text = (overridePrompt !== undefined ? overridePrompt : inputText).trim();
+  const handleSend = async () => {
+    const text = inputText.trim();
     if (!text && !attachedImageBase64) return;
     if (sending) return;
 
     setSending(true);
     const imgToSend = attachedImageBase64;
-    if (overridePrompt === undefined) setInputText('');
+    setInputText('');
     setAttachedImageBase64(null);
 
     try {
@@ -416,14 +345,13 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
       if (!sid) {
         const created = await createChatSession(cloudBaseUrl, authToken, {
           title: text.slice(0, 28) || '识图问答',
-          persona_id: currentPersona?.id || null,
+          persona_id: currentMode.id,
         });
         sid = created.session.id;
         setSessions((prev) => [created.session, ...prev]);
         setActiveSessionId(sid);
       }
 
-      // Optimistic user bubble
       const tempId = `temp-${Date.now()}`;
       setMessages((prev) => [
         ...prev,
@@ -433,7 +361,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
           role: 'user',
           content: text,
           image_base64: imgToSend,
-          persona_name: currentPersona?.name || '',
+          persona_name: currentMode.name,
           created_at: new Date().toISOString(),
         },
       ]);
@@ -441,7 +369,8 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
       const res = await sendChatMessage(cloudBaseUrl, authToken, sid, {
         content: text,
         image_base64: imgToSend,
-        persona_id: currentPersona?.id || null,
+        persona_id: currentMode.id,
+        model_name: selectedModel || null,
       });
 
       setMessages((prev) => [
@@ -492,88 +421,50 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
     }
   };
 
-  // Admin Persona Editor Helpers
-  const openCreatePersona = () => {
-    setEditingPersona(null);
-    setPName('');
-    setPDesc('');
-    setPPrompt('');
-    setPRenderMode('auto');
-    setPChannel('analysis');
-    setPTemp('0.45');
-    setPStarters('');
-    setPersonaModalOpen(true);
+  const openEditModePrompt = (mode: AiPersona) => {
+    setEditingMode(mode);
+    setEditDesc(mode.description);
+    setEditPrompt(mode.system_prompt);
+    setEditTemp(String(mode.temperature ?? 0.35));
+    setPromptModalOpen(true);
   };
 
-  const openEditPersona = (p: AiPersona) => {
-    setEditingPersona(p);
-    setPName(p.name);
-    setPDesc(p.description);
-    setPPrompt(p.system_prompt);
-    setPRenderMode(p.render_mode);
-    setPChannel(p.preferred_channel);
-    setPTemp(String(p.temperature));
-    setPStarters((p.starter_prompts || []).join('\n'));
-    setPersonaModalOpen(true);
-  };
-
-  const handleSavePersona = async (e: React.FormEvent) => {
+  const handleSaveModePrompt = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pName.trim()) return;
-    setPSaving(true);
+    if (!editingMode) return;
+    setSavingPrompt(true);
     try {
-      const payload = {
-        name: pName.trim(),
-        description: pDesc.trim(),
-        icon_key: pRenderMode === 'interactive_html' ? 'code' : 'sparkles',
-        system_prompt: pPrompt.trim(),
-        render_mode: pRenderMode,
-        preferred_channel: pChannel,
-        temperature: Number(pTemp) || 0.45,
-        starter_prompts: pStarters
-          .split('\n')
-          .map((x) => x.trim())
-          .filter(Boolean),
-        sort_order: editingPersona?.sort_order ?? 50,
+      await adminUpdatePersona(cloudBaseUrl, authToken, editingMode.id, {
+        name: editingMode.name,
+        description: editDesc.trim(),
+        icon_key: editingMode.icon_key,
+        system_prompt: editPrompt.trim(),
+        render_mode: 'markdown',
+        preferred_channel: 'chat',
+        temperature: Number(editTemp) || 0.45,
+        starter_prompts: [],
+        sort_order: editingMode.sort_order,
         is_active: true,
-      };
-      if (editingPersona) {
-        await adminUpdatePersona(cloudBaseUrl, authToken, editingPersona.id, payload);
-        onToast(`已更新 AI 预设「${payload.name}」，手机端与电脑端实时生效`);
-      } else {
-        const created = await adminCreatePersona(cloudBaseUrl, authToken, payload);
-        setActivePersonaId(created.persona.id);
-        onToast(`已新增 AI 预设「${payload.name}」`);
-      }
-      await loadPersonasAndSessions();
-      setEditingPersona(null);
-      setPName('');
-      setPDesc('');
-      setPPrompt('');
-      setPStarters('');
+      });
+      await loadWorkspaceData();
+      setPromptModalOpen(false);
+      onToast(`已更新「${editingMode.name}」提示词配置`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '保存预设失败');
+      onToast(err instanceof Error ? err.message : '保存提示词失败');
     } finally {
-      setPSaving(false);
+      setSavingPrompt(false);
     }
-  };
-
-  const handleDeletePersona = async (p: AiPersona) => {
-    if (!window.confirm(`确定删除 AI 预设「${p.name}」？`)) return;
-    await adminDeletePersona(cloudBaseUrl, authToken, p.id);
-    await loadPersonasAndSessions();
-    onToast(`已删除预设「${p.name}」`);
   };
 
   const isEmptyState = !activeSessionId && messages.length === 0;
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', height: '100%', overflow: 'hidden', background: 'var(--paper-canvas)' }}>
-      {/* Left Gemini-Style Collapsible Sidebar */}
+      {/* Left Collapsible History Sidebar */}
       {sidebarOpen && (
         <aside
           style={{
-            width: 280,
+            width: 272,
             flexShrink: 0,
             borderRight: '1px solid var(--hairline)',
             background: 'var(--paper-elevated)',
@@ -581,12 +472,10 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
             flexDirection: 'column',
           }}
         >
-          {/* Sidebar Header */}
           <div style={{ padding: '14px 14px 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span className="font-serif" style={{ fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
-                <Sparkles size={16} color="var(--cobalt)" />
-                研错策 AI
+              <span className="font-serif" style={{ fontSize: 16, fontWeight: 700 }}>
+                AI 问答
               </span>
               <button
                 type="button"
@@ -635,35 +524,35 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
             </div>
           </div>
 
-          {/* Preset AI Personas Section */}
-          <div style={{ padding: '6px 14px 10px', borderBottom: '1px solid var(--hairline)' }}>
+          {/* Exactly TWO Mode Switcher in Sidebar */}
+          <div style={{ padding: '6px 14px 12px', borderBottom: '1px solid var(--hairline)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
               <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                AI 预设助手
+                问答模式
               </span>
               {isAdmin && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
                   style={{ padding: '2px 6px', fontSize: 11.5, color: 'var(--cobalt)' }}
-                  onClick={openCreatePersona}
+                  onClick={() => openEditModePrompt(currentMode)}
                 >
                   <SlidersHorizontal size={12} />
-                  管理提示词
+                  编辑提示词
                 </button>
               )}
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {activePersonas.map((p) => {
-                const selected = p.id === activePersonaId;
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {modes.map((m) => {
+                const selected = m.id === currentMode.id;
                 return (
                   <button
-                    key={p.id}
+                    key={m.id}
                     type="button"
-                    onClick={() => setActivePersonaId(p.id)}
+                    onClick={() => setActiveModeId(m.id)}
                     style={{
                       textAlign: 'left',
-                      padding: '7px 10px',
+                      padding: '8px 11px',
                       borderRadius: 9,
                       border: selected ? '1px solid var(--cobalt)' : '1px solid transparent',
                       background: selected ? 'var(--cobalt-soft)' : 'transparent',
@@ -671,27 +560,11 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 6,
+                      gap: 7,
                     }}
                   >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                      {p.render_mode === 'interactive_html' ? (
-                        <Code2 size={14} style={{ flexShrink: 0 }} />
-                      ) : p.icon_key === 'cpu' ? (
-                        <Cpu size={14} style={{ flexShrink: 0 }} />
-                      ) : (
-                        <Sparkles size={14} style={{ flexShrink: 0 }} />
-                      )}
-                      <span style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {p.name}
-                      </span>
-                    </span>
-                    {p.render_mode === 'interactive_html' && (
-                      <span className="badge badge-jade" style={{ fontSize: 10, padding: '1px 5px' }}>
-                        HTML
-                      </span>
-                    )}
+                    {m.id === 'mode-concise' ? <ListChecks size={14} /> : <Sparkles size={14} />}
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>{m.name}</span>
                   </button>
                 );
               })}
@@ -700,12 +573,12 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
 
           {/* Cloud Chat History List */}
           <div style={{ padding: '10px 14px 4px', fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
-            全部对话（云端多端同步）
+            全部历史对话（云端互通）
           </div>
           <div className="scroller" style={{ flex: 1, padding: '4px 10px 14px', display: 'flex', flexDirection: 'column', gap: 3 }}>
             {filteredSessions.length === 0 ? (
               <div style={{ padding: '20px 12px', textAlign: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                暂无历史对话，提问后将自动归档至云端。
+                暂无历史对话
               </div>
             ) : (
               filteredSessions.map((s) => {
@@ -766,17 +639,18 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
         </aside>
       )}
 
-      {/* Main Gemini-Style Chat Canvas */}
+      {/* Main Q&A Canvas */}
       <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
-        {/* Slim Top Context Strip */}
+        {/* Top Context Bar: Mode Chips + Channel 3 Model Selector (Blue Area) */}
         <div
           style={{
-            height: 48,
+            height: 52,
             padding: '0 20px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            borderBottom: isEmptyState ? 'none' : '1px solid var(--hairline)',
+            borderBottom: '1px solid var(--hairline)',
+            gap: 12,
             flexShrink: 0,
           }}
         >
@@ -791,28 +665,67 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                 <PanelLeftOpen size={17} />
               </button>
             )}
-            {currentPersona && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontWeight: 700, fontSize: 14 }}>{currentPersona.name}</span>
-                {currentPersona.render_mode === 'interactive_html' && (
-                  <span className="badge badge-jade">支持交互式 HTML 画布</span>
-                )}
-                {cloudNeedsUpdate && (
-                  <span className="badge badge-amber">云端待同步 v1.0.11 接口（本地已预览就绪）</span>
-                )}
-              </div>
-            )}
+
+            {/* Two-mode pill bar */}
+            <div style={{ display: 'inline-flex', gap: 6 }}>
+              {modes.map((m) => {
+                const selected = m.id === currentMode.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setActiveModeId(m.id)}
+                    style={{
+                      padding: '5px 13px',
+                      borderRadius: 999,
+                      border: selected ? '1px solid var(--cobalt)' : '1px solid var(--hairline)',
+                      background: selected ? 'var(--cobalt-soft)' : 'var(--paper-elevated)',
+                      color: selected ? 'var(--cobalt)' : 'var(--ink-secondary)',
+                      fontSize: 12.5,
+                      fontWeight: selected ? 600 : 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {m.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Channel 3 Multi-Model Dropdown Selector */}
+            <select
+              className="select"
+              style={{
+                width: 'auto',
+                minWidth: 170,
+                maxWidth: 280,
+                padding: '5px 12px',
+                fontSize: 12.5,
+                borderRadius: 999,
+              }}
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              aria-label="选择问答模型"
+            >
+              {chatModels.length > 0 ? (
+                chatModels.map((opt) => (
+                  <option key={opt.model} value={opt.model}>
+                    {opt.label}
+                  </option>
+                ))
+              ) : (
+                <option value="">默认模型（待管理员配置通道三）</option>
+              )}
+            </select>
           </div>
 
-          {isAdmin && (
-            <button type="button" className="btn btn-sm" onClick={openCreatePersona}>
-              <SlidersHorizontal size={13.5} />
-              预设提示词库
-            </button>
-          )}
+          <button type="button" className="btn btn-sm" onClick={handleNewChat}>
+            <Plus size={14} />
+            新对话
+          </button>
         </div>
 
-        {/* Empty State (Gemini Center Hero) OR Conversation Thread */}
+        {/* Empty State: ONLY explains the active mode, disappears immediately upon asking */}
         {isEmptyState ? (
           <div
             style={{
@@ -822,35 +735,30 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
               alignItems: 'center',
               justifyContent: 'center',
               padding: '24px 32px 64px',
-              maxWidth: 820,
+              maxWidth: 780,
               width: '100%',
               margin: '0 auto',
             }}
           >
             <div
+              className="card"
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: 14,
-                background: 'linear-gradient(135deg, var(--cobalt), var(--seal-vermilion))',
-                color: '#FFFFFF',
-                display: 'grid',
-                placeItems: 'center',
-                marginBottom: 18,
-                boxShadow: '0 10px 30px color-mix(in srgb, var(--cobalt) 28%, transparent)',
+                width: '100%',
+                maxWidth: 560,
+                padding: '22px 26px',
+                marginBottom: 28,
+                textAlign: 'center',
+                background: 'var(--paper-elevated)',
               }}
             >
-              <Sparkles size={24} />
+              <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 8 }}>
+                {currentMode.name}
+              </div>
+              <div style={{ fontSize: 13.5, lineHeight: 1.75, color: 'var(--ink-secondary)' }}>
+                {currentMode.description}
+              </div>
             </div>
 
-            <h1 className="font-serif" style={{ margin: '0 0 8px', fontSize: 30, textAlign: 'center' }}>
-              {currentPersona ? currentPersona.name : `你好，${user.display_name}`}
-            </h1>
-            <p style={{ margin: '0 0 28px', color: 'var(--ink-secondary)', fontSize: 14, textAlign: 'center', maxWidth: 560 }}>
-              {currentPersona?.description || '直接提问、Ctrl+V 贴图，或让 AI 画出交互式 HTML 教学演示与闯关画板，所有历史云端多端留存。'}
-            </p>
-
-            {/* Centered Gemini-Style Floating Composer Pill */}
             <ComposerPill
               inputText={inputText}
               setInputText={setInputText}
@@ -858,36 +766,9 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
               onClearImage={() => setAttachedImageBase64(null)}
               onAttachImage={handleAttachImage}
               onPaste={handlePaste}
-              onSend={() => handleSend()}
+              onSend={handleSend}
               sending={sending}
-              personas={activePersonas}
-              activePersonaId={activePersonaId}
-              onChangePersona={setActivePersonaId}
             />
-
-            {/* Starter Prompt Chips */}
-            {currentPersona && currentPersona.starter_prompts.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 20 }}>
-                {currentPersona.starter_prompts.map((sp, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => handleSend(sp)}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: 999,
-                      border: '1px solid var(--hairline)',
-                      background: 'var(--paper-elevated)',
-                      color: 'var(--ink-secondary)',
-                      fontSize: 12.5,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {sp}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         ) : (
           <>
@@ -900,10 +781,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                 ) : (
                   messages.map((msg) => {
                     const isUser = msg.role === 'user';
-                    const artifact = !isUser
-                      ? msg.html_artifact || extractClientHtmlArtifact(msg.content)
-                      : null;
-                    const displayProse = stripLargeHtmlFenceForProse(msg.content, Boolean(artifact));
+                    const artifact = !isUser ? msg.html_artifact || null : null;
 
                     return (
                       <div
@@ -938,21 +816,8 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                         ) : (
                           <div style={{ width: '100%', maxWidth: '100%' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                              <span
-                                style={{
-                                  width: 24,
-                                  height: 24,
-                                  borderRadius: 7,
-                                  background: 'var(--cobalt-soft)',
-                                  color: 'var(--cobalt)',
-                                  display: 'grid',
-                                  placeItems: 'center',
-                                }}
-                              >
-                                <Sparkles size={13.5} />
-                              </span>
-                              <span style={{ fontWeight: 700, fontSize: 13 }}>
-                                {msg.persona_name || currentPersona?.name || '研错策 AI'}
+                              <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--cobalt)' }}>
+                                {msg.persona_name || currentMode.name}
                               </span>
                               {msg.model_used && (
                                 <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
@@ -965,7 +830,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                               className="card"
                               style={{ padding: '18px 22px', background: 'var(--paper-elevated)' }}
                             >
-                              {displayProse && <MathBlock content={displayProse} fontSizePx={15} />}
+                              {msg.content && <MathBlock content={msg.content} fontSizePx={15} />}
                               {artifact && (
                                 <HtmlArtifactCard
                                   html={artifact}
@@ -983,14 +848,13 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                 {sending && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--cobalt)', fontSize: 13.5, padding: '6px 4px' }}>
                     <Sparkles size={16} className="spin" />
-                    <span>{currentPersona?.name || 'AI'} 正在思考与生成回答…</span>
+                    <span>正在等待模型回答…</span>
                   </div>
                 )}
                 <div ref={messagesEndRef} />
               </div>
             </div>
 
-            {/* Bottom Floating Composer */}
             <div style={{ padding: '12px 28px 18px', maxWidth: 916, width: '100%', margin: '0 auto', flexShrink: 0 }}>
               <ComposerPill
                 inputText={inputText}
@@ -999,155 +863,64 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                 onClearImage={() => setAttachedImageBase64(null)}
                 onAttachImage={handleAttachImage}
                 onPaste={handlePaste}
-                onSend={() => handleSend()}
+                onSend={handleSend}
                 sending={sending}
-                personas={activePersonas}
-                activePersonaId={activePersonaId}
-                onChangePersona={setActivePersonaId}
               />
             </div>
           </>
         )}
       </main>
 
-      {/* Fullscreen Interactive HTML Sandbox Modal */}
+      {/* Fullscreen HTML Modal (only if a reply contains an HTML artifact) */}
       <ModalDialog
         open={Boolean(fullscreenHtml)}
         onClose={() => setFullscreenHtml(null)}
-        title="全屏交互式 HTML 沙箱"
+        title="全屏预览"
         maxWidth={1280}
       >
         {fullscreenHtml && (
           <iframe
             srcDoc={fullscreenHtml}
-            title="全屏交互式 HTML 沙箱"
+            title="全屏预览"
             sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
-            style={{
-              width: '100%',
-              height: '76vh',
-              border: '1px solid var(--hairline)',
-              borderRadius: 12,
-              background: '#0F141E',
-            }}
+            style={{ width: '100%', height: '76vh', border: '1px solid var(--hairline)', borderRadius: 12, background: '#0F141E' }}
           />
         )}
       </ModalDialog>
 
-      {/* Admin Preset Prompts / Personas Manager Modal */}
+      {/* Admin Edit Mode Prompt Modal */}
       <ModalDialog
-        open={personaModalOpen}
-        onClose={() => setPersonaModalOpen(false)}
-        title="管理 AI 预设提示词与交互能力（仅管理员）"
-        maxWidth={880}
+        open={promptModalOpen}
+        onClose={() => setPromptModalOpen(false)}
+        title={`编辑模式提示词：${editingMode?.name || ''}（仅管理员）`}
+        maxWidth={720}
       >
-        <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 20 }}>
-          {/* Left list of existing personas */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderRight: '1px solid var(--hairline)', paddingRight: 16 }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={openCreatePersona}>
-              <Plus size={14} />
-              新建 AI 预设角色
-            </button>
-            {personas.map((p) => (
-              <div
-                key={p.id}
-                onClick={() => openEditPersona(p)}
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  cursor: 'pointer',
-                  border: editingPersona?.id === p.id ? '1px solid var(--cobalt)' : '1px solid var(--hairline)',
-                  background: editingPersona?.id === p.id ? 'var(--cobalt-soft)' : 'var(--paper-canvas)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <strong style={{ fontSize: 13 }}>{p.name}</strong>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 22, height: 22, color: 'var(--seal-vermilion)' }}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      handleDeletePersona(p);
-                    }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3 }}>
-                  {p.render_mode === 'interactive_html' ? '强制交互 HTML' : p.render_mode === 'markdown' ? '纯公式文本' : '自动（支持 HTML）'}
-                </div>
-              </div>
-            ))}
+        <form onSubmit={handleSaveModePrompt} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <label className="field-label">模式作用说明（未提问时展示在页面中央）</label>
+            <input className="input" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
           </div>
-
-          {/* Right editor form */}
-          <form onSubmit={handleSavePersona} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontWeight: 700, fontSize: 14.5 }}>
-              {editingPersona ? `编辑预设：${editingPersona.name}` : '创建新的 AI 预设角色'}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div>
-                <label className="field-label">角色名称</label>
-                <input className="input" value={pName} onChange={(e) => setPName(e.target.value)} placeholder="例如：高数交互画图教练" required />
-              </div>
-              <div>
-                <label className="field-label">一句话简介</label>
-                <input className="input" value={pDesc} onChange={(e) => setPDesc(e.target.value)} placeholder="在欢迎页展示的简短说明" />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 100px', gap: 10 }}>
-              <div>
-                <label className="field-label">回答与画布渲染模式</label>
-                <select className="select" value={pRenderMode} onChange={(e) => setPRenderMode(e.target.value as 'auto' | 'markdown' | 'interactive_html')}>
-                  <option value="auto">自动（按需交互 HTML）</option>
-                  <option value="interactive_html">交互式 HTML 画布模式</option>
-                  <option value="markdown">纯 Markdown + 公式推导</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">默认云端模型通道</label>
-                <select className="select" value={pChannel} onChange={(e) => setPChannel(e.target.value as 'analysis' | 'ocr')}>
-                  <option value="analysis">通道二（分析 / 问答主模型）</option>
-                  <option value="ocr">通道一（视觉多模态模型）</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">温度</label>
-                <input className="input tnum" type="number" step="0.05" min="0" max="1.5" value={pTemp} onChange={(e) => setPTemp(e.target.value)} />
-              </div>
-            </div>
-
-            <div>
-              <label className="field-label">系统预设提示词（System Prompt）</label>
-              <textarea
-                className="textarea"
-                style={{ minHeight: 170, fontSize: 13 }}
-                value={pPrompt}
-                onChange={(e) => setPPrompt(e.target.value)}
-                placeholder="在这里写入你为该 AI 准备的完整角色设定、回答格式、交互 HTML 绘图规范或闯关出题规则…"
-              />
-            </div>
-
-            <div>
-              <label className="field-label">开场快捷引导词（每行一条，展示在对话框下方）</label>
-              <textarea
-                className="textarea"
-                style={{ minHeight: 74, fontSize: 12.5 }}
-                value={pStarters}
-                onChange={(e) => setPStarters(e.target.value)}
-                placeholder={"帮我把这道二重积分画成交互式极坐标动画\n用 5 关闯关测验带我掌握 PV 信号量"}
-              />
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn" onClick={() => setPersonaModalOpen(false)}>关闭</button>
-              <button type="submit" className="btn btn-primary" disabled={pSaving}>
-                {pSaving ? '保存中…' : editingPersona ? '保存修改' : '创建预设并同步全端'}
-              </button>
-            </div>
-          </form>
-        </div>
+          <div>
+            <label className="field-label">系统预设提示词（留空则不注入任何系统提示词，由模型原生自由回答）</label>
+            <textarea
+              className="textarea"
+              style={{ minHeight: 240, fontSize: 13 }}
+              value={editPrompt}
+              onChange={(e) => setEditPrompt(e.target.value)}
+              placeholder="常规模式保持留空；简介重点模式默认内置 answer-me-with-html 精简结构化提示词。"
+            />
+          </div>
+          <div style={{ width: 140 }}>
+            <label className="field-label">温度（Temperature）</label>
+            <input className="input tnum" type="number" step="0.05" min="0" max="1.5" value={editTemp} onChange={(e) => setEditTemp(e.target.value)} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setPromptModalOpen(false)}>取消</button>
+            <button type="submit" className="btn btn-primary" disabled={savingPrompt}>
+              {savingPrompt ? '保存中…' : '保存并同步全端'}
+            </button>
+          </div>
+        </form>
       </ModalDialog>
     </div>
   );
@@ -1162,9 +935,6 @@ interface ComposerPillProps {
   onPaste: (e: React.ClipboardEvent) => void;
   onSend: () => void;
   sending: boolean;
-  personas: AiPersona[];
-  activePersonaId: string;
-  onChangePersona: (id: string) => void;
 }
 
 const ComposerPill: React.FC<ComposerPillProps> = ({
@@ -1176,9 +946,6 @@ const ComposerPill: React.FC<ComposerPillProps> = ({
   onPaste,
   onSend,
   sending,
-  personas,
-  activePersonaId,
-  onChangePersona,
 }) => {
   return (
     <div
@@ -1223,7 +990,7 @@ const ComposerPill: React.FC<ComposerPillProps> = ({
               <X size={11} />
             </button>
           </div>
-          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>已附加截图，发送后自动调用视觉理解</span>
+          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>已附加图片</span>
         </div>
       )}
 
@@ -1238,7 +1005,7 @@ const ComposerPill: React.FC<ComposerPillProps> = ({
           }
         }}
         rows={2}
-        placeholder="问任何数学 / 408 / 专业课问题，Ctrl+V 贴图，或让 AI 绘制交互式 HTML 教学演示…（Enter 发送，Shift+Enter 换行）"
+        placeholder="输入你的问题，支持 Ctrl+V 粘贴图片…（Enter 发送，Shift+Enter 换行）"
         style={{
           width: '100%',
           border: 'none',
@@ -1253,33 +1020,15 @@ const ComposerPill: React.FC<ComposerPillProps> = ({
       />
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onAttachImage}
-            title="上传图片或直接 Ctrl+V 粘贴截图"
-          >
-            <ImagePlus size={16} />
-            添加图片
-          </button>
-
-          {personas.length > 0 && (
-            <select
-              className="select"
-              style={{ width: 'auto', padding: '4px 10px', fontSize: 12, borderRadius: 999 }}
-              value={activePersonaId}
-              onChange={(e) => onChangePersona(e.target.value)}
-              aria-label="切换 AI 预设角色"
-            >
-              {personas.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onAttachImage}
+          title="上传图片或直接 Ctrl+V 粘贴截图"
+        >
+          <ImagePlus size={16} />
+          添加图片
+        </button>
 
         <button
           type="button"

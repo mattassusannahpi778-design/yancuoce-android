@@ -21,10 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EnhancedEncryption
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.yancuoce.app.BuildConfig
 import com.yancuoce.app.data.prefs.UserSettings
+import com.yancuoce.app.network.AdminChatModelEntry
 import com.yancuoce.app.network.AdminDualLlmConfig
 import com.yancuoce.app.system.OtaCheckResult
 import com.yancuoce.app.system.OtaDownloadState
@@ -77,8 +80,10 @@ fun ProfileSettingsScreen(
     adminLlmConfig: AdminDualLlmConfig,
     ocrModels: List<String>,
     analysisModels: List<String>,
+    chatModels: List<String>,
     isFetchingOcrModels: Boolean,
     isFetchingAnalysisModels: Boolean,
+    isFetchingChatModels: Boolean,
     isAdminSaving: Boolean,
     isPublishingAnnualReport: Boolean,
     hasPublishedCurrentYearReport: Boolean,
@@ -97,7 +102,11 @@ fun ProfileSettingsScreen(
     onChangePassword: (String, String, String?, String?) -> Unit,
     onLogout: () -> Unit,
     onSyncNow: () -> Unit,
-    onSaveAdminDualLlm: (String, String, String, String, String, String, String, String) -> Unit,
+    onSaveAdminDualLlm: (
+        String, String, String, String,
+        String, String, String, String,
+        String, String, List<AdminChatModelEntry>,
+    ) -> Unit,
     onSaveUrls: (String, String) -> Unit,
     onExportPdf: () -> Unit,
     onExportEncryptedBackup: (String) -> Unit,
@@ -127,6 +136,12 @@ fun ProfileSettingsScreen(
     }
     var analysisModel by remember(adminLlmConfig.analysisModel) { mutableStateOf(adminLlmConfig.analysisModel) }
     var analysisThinking by remember(adminLlmConfig.analysisThinkingLevel) { mutableStateOf(adminLlmConfig.analysisThinkingLevel) }
+
+    var chatBaseUrl by remember(adminLlmConfig.chatBaseUrl) { mutableStateOf(adminLlmConfig.chatBaseUrl) }
+    var chatApiKey by remember(adminLlmConfig.chatHasKey) {
+        mutableStateOf(if (adminLlmConfig.chatHasKey) SAVED_KEY_SENTINEL else "")
+    }
+    var enabledChatModels by remember(adminLlmConfig.chatModels) { mutableStateOf(adminLlmConfig.chatModels) }
 
     var showAuthDialog by remember { mutableStateOf(false) }
     var showChangePwdDialog by remember { mutableStateOf(false) }
@@ -175,10 +190,10 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 1. Admin-Only Dual Cloud LLM Hot-Swap Console (Top Priority for Admin!)
+        // 1. Admin-Only Three-Channel Cloud LLM Hot-Swap Console
         item {
             if (settings.isAdmin) {
-                SettingsCard(title = "云端双模型配置（管理员）") {
+                SettingsCard(title = "云端三通道模型配置（管理员）") {
                     LlmChannelEditor(
                         channelLabel = "通道一 · 拍照识题与图文提取",
                         accent = palette.prussianCobalt,
@@ -201,7 +216,7 @@ fun ProfileSettingsScreen(
                     HorizontalDivider(color = palette.hairline)
 
                     LlmChannelEditor(
-                        channelLabel = "通道二 · 错题归类分析与建议",
+                        channelLabel = "通道二 · 错题归类分析与年度报告",
                         accent = palette.jadeMastery,
                         baseUrl = analysisBaseUrl,
                         onBaseUrlChange = { analysisBaseUrl = it },
@@ -219,6 +234,24 @@ fun ProfileSettingsScreen(
                         },
                     )
 
+                    HorizontalDivider(color = palette.hairline)
+
+                    ChatMultiModelChannelEditor(
+                        accent = palette.ochreCaution,
+                        baseUrl = chatBaseUrl,
+                        onBaseUrlChange = { chatBaseUrl = it },
+                        apiKey = chatApiKey,
+                        onApiKeyChange = { chatApiKey = it },
+                        enabledModels = enabledChatModels,
+                        onEnabledModelsChange = { enabledChatModels = it },
+                        availableModels = chatModels,
+                        isFetchingModels = isFetchingChatModels,
+                        onFetchModels = {
+                            val keyArg = if (chatApiKey == SAVED_KEY_SENTINEL) "__SAVED__" else chatApiKey
+                            onFetchModels("chat", chatBaseUrl, keyArg)
+                        },
+                    )
+
                     Button(
                         onClick = {
                             onSaveAdminDualLlm(
@@ -230,6 +263,9 @@ fun ProfileSettingsScreen(
                                 if (analysisApiKey == SAVED_KEY_SENTINEL) "" else analysisApiKey,
                                 analysisModel,
                                 analysisThinking,
+                                chatBaseUrl,
+                                if (chatApiKey == SAVED_KEY_SENTINEL) "" else chatApiKey,
+                                enabledChatModels,
                             )
                         },
                         enabled = !isAdminSaving,
@@ -238,16 +274,16 @@ fun ProfileSettingsScreen(
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                     ) {
                         Text(
-                            text = if (isAdminSaving) "正在保存并热更新…" else "保存双通道模型配置",
+                            text = if (isAdminSaving) "正在保存并热更新…" else "保存三通道模型配置",
                             color = palette.paperElevated,
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
             } else {
-                SettingsCard(title = "云端双模型引擎") {
+                SettingsCard(title = "云端多通道模型引擎") {
                     Text(
-                        "视觉识题提取与错题分析归类模型均由管理员在云端统一调度维护。",
+                        "识题提取、错题归类与问答模型池均由管理员在云端统一调度维护。",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                     )
@@ -255,34 +291,17 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 1.5 Admin-Only Annual Study Wrapped Report Publisher (uses Channel 2 Cloud Model)
+        // 1.5 Admin-Only Current-Year Annual Study Report Publisher (strictly isolates current year!)
         if (settings.isAdmin) {
             item {
-                var publishYear by remember { mutableStateOf(java.time.LocalDate.now().year) }
+                val currentYear = remember { java.time.LocalDate.now().year }
                 var targetUserFilter by remember { mutableStateOf("") }
                 SettingsCard(title = "年度学习报告签发台（仅管理员）") {
                     Text(
-                        text = "由管理员决定何时调用通道二云端模型，基于全体用户永久留存的年度学习档案统一生成并签发年度总结报告（普通用户不可自行触发调用）。",
+                        text = "点击下方按钮将调用通道二模型，严格仅读取 ${currentYear} 年当年（${currentYear}-01-01 至 ${currentYear}-12-31）的在线时长、错题与复习记录，绝不与往年数据混淆。",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(2026, 2027, 2028).forEach { yr ->
-                            val selected = publishYear == yr
-                            OutlinedButton(
-                                onClick = { publishYear = yr },
-                                shape = RoundedCornerShape(8.dp),
-                                colors = if (selected) {
-                                    ButtonDefaults.buttonColors(containerColor = palette.inkPrimary, contentColor = palette.paperElevated)
-                                } else {
-                                    ButtonDefaults.outlinedButtonColors()
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("${yr}年")
-                            }
-                        }
-                    }
                     OutlinedTextField(
                         value = targetUserFilter,
                         onValueChange = { targetUserFilter = it },
@@ -292,7 +311,7 @@ fun ProfileSettingsScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            onClick = { onAdminPublishAnnualReports(publishYear, targetUserFilter.ifBlank { null }) },
+                            onClick = { onAdminPublishAnnualReports(currentYear, targetUserFilter.ifBlank { null }) },
                             enabled = !isPublishingAnnualReport,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = palette.inkPrimary),
@@ -303,16 +322,16 @@ fun ProfileSettingsScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("通道二生成签发中…")
                             } else {
-                                Text("签发 ${publishYear} 年度报告")
+                                Text("签发今年（${currentYear}年）年度报告")
                             }
                         }
                         if (hasPublishedCurrentYearReport) {
                             OutlinedButton(
-                                onClick = { onPreviewAnnualReport(publishYear) },
+                                onClick = { onPreviewAnnualReport(currentYear) },
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(0.9f),
                             ) {
-                                Text("预览我的报告")
+                                Text("预览今年报告")
                             }
                         }
                     }
@@ -729,6 +748,252 @@ private fun LlmChannelEditor(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) palette.paperElevated else palette.inkSecondary,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatMultiModelChannelEditor(
+    accent: Color,
+    baseUrl: String,
+    onBaseUrlChange: (String) -> Unit,
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    enabledModels: List<AdminChatModelEntry>,
+    onEnabledModelsChange: (List<AdminChatModelEntry>) -> Unit,
+    availableModels: List<String>,
+    isFetchingModels: Boolean,
+    onFetchModels: () -> Unit,
+) {
+    val palette = LocalEditorialColors.current
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    var customModelInput by remember { mutableStateOf("") }
+    val thinkingOptions = listOf(
+        "default" to "默认",
+        "minimal" to "极低",
+        "low" to "低",
+        "medium" to "中",
+        "high" to "高",
+    )
+
+    fun addModel(raw: String) {
+        val m = raw.trim()
+        if (m.isBlank()) return
+        if (enabledModels.any { it.model == m }) return
+        onEnabledModelsChange(enabledModels + AdminChatModelEntry(model = m, label = m, thinkingLevel = "default"))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("通道三 · AI 问答专用通道（多模型 + 独立思考强度）", style = MaterialTheme.typography.titleSmall, color = accent)
+        Text(
+            "用户在问答页顶部可自由切换以下启用的模型，后端会自动映射你为每个模型设定的思考强度。",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.inkSecondary,
+        )
+
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = onBaseUrlChange,
+            label = { Text("问答通道 API Base URL") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { newVal ->
+                if (apiKey == SAVED_KEY_SENTINEL && newVal.startsWith(SAVED_KEY_SENTINEL)) {
+                    onApiKeyChange(newVal.removePrefix(SAVED_KEY_SENTINEL))
+                } else {
+                    onApiKeyChange(newVal)
+                }
+            },
+            label = { Text("问答通道 API Key") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            trailingIcon = {
+                if (apiKey.isNotEmpty()) {
+                    IconButton(onClick = { onApiKeyChange("") }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "清空重填", modifier = Modifier.size(16.dp))
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Add model from fetched dropdown or manual input
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = customModelInput,
+                    onValueChange = { customModelInput = it },
+                    label = {
+                        Text(
+                            if (availableModels.isNotEmpty()) "选择或输入模型加入列表（共 ${availableModels.size} 个）"
+                            else "输入模型 ID 或拉取列表"
+                        )
+                    },
+                    singleLine = true,
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (customModelInput.isNotBlank()) {
+                                IconButton(onClick = {
+                                    addModel(customModelInput)
+                                    customModelInput = ""
+                                }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = "添加到列表", tint = accent)
+                                }
+                            }
+                            IconButton(onClick = {
+                                if (availableModels.isEmpty()) onFetchModels()
+                                else dropdownExpanded = true
+                            }) {
+                                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "展开模型列表")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                DropdownMenu(
+                    expanded = dropdownExpanded && availableModels.isNotEmpty(),
+                    onDismissRequest = { dropdownExpanded = false },
+                    modifier = Modifier
+                        .background(palette.paperElevated)
+                        .heightIn(max = 320.dp),
+                ) {
+                    availableModels.forEach { m ->
+                        val isAdded = enabledModels.any { it.model == m }
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(m, style = MaterialTheme.typography.bodyMedium, color = palette.inkPrimary)
+                                    if (isAdded) {
+                                        Spacer(Modifier.width(10.dp))
+                                        Icon(Icons.Outlined.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            },
+                            onClick = {
+                                if (isAdded) {
+                                    onEnabledModelsChange(enabledModels.filterNot { it.model == m })
+                                } else {
+                                    addModel(m)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onFetchModels,
+                enabled = !isFetchingModels,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, palette.hairline),
+                modifier = Modifier.height(54.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                if (isFetchingModels) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "拉取模型列表", modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("拉取模型", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        // Enabled multi-model roster with individual Thinking Level mapping
+        if (enabledModels.isEmpty()) {
+            Text(
+                "尚未添加问答模型（留空时问答页将临时回退到通道二模型）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.inkMuted,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                enabledModels.forEachIndexed { idx, entry ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.paperCanvas,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. ${entry.model}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.inkPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onEnabledModelsChange(enabledModels.filterNot { it.model == entry.model }) },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Delete,
+                                        contentDescription = "移除模型",
+                                        tint = palette.sealVermilion,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = "思考",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkSecondary,
+                                )
+                                thinkingOptions.forEach { (value, label) ->
+                                    val selected = entry.thinkingLevel.equals(value, ignoreCase = true)
+                                    Surface(
+                                        onClick = {
+                                            onEnabledModelsChange(
+                                                enabledModels.map { item ->
+                                                    if (item.model == entry.model) item.copy(thinkingLevel = value) else item
+                                                }
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (selected) palette.inkPrimary else palette.paperRecessed,
+                                        border = BorderStroke(1.dp, if (selected) palette.inkPrimary else palette.hairline),
+                                        modifier = Modifier.weight(1f).height(30.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) palette.paperElevated else palette.inkSecondary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

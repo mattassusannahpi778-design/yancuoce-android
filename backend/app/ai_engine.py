@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -19,9 +19,10 @@ from .config import settings
 @dataclass
 class DualLlmConfig:
     """
-    Two completely independent cloud model API channels (Admin-managed):
+    Three completely independent cloud model API channels (Admin-managed):
       1) OCR Channel: Photo -> LaTeX formula + diagram bounding box extraction
-      2) Analysis Channel: 3-level taxonomy classification, recurrence clustering, diagnosis & variants
+      2) Analysis Channel: 3-level taxonomy classification, recurrence clustering, diagnosis & annual reports
+      3) Chat Channel: Multi-model Q&A pool where Admin assigns per-model thinking_level
     """
 
     ocr_base_url: str = ""
@@ -33,6 +34,10 @@ class DualLlmConfig:
     analysis_api_key: str = ""
     analysis_model: str = ""
     analysis_thinking_level: str = "medium"  # default | minimal | low | medium | high
+
+    chat_base_url: str = ""
+    chat_api_key: str = ""
+    chat_models: list[dict[str, str]] = field(default_factory=list)
 
     def effective_ocr(self) -> tuple[str, str, str, str]:
         base = (self.ocr_base_url or settings.llm_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip().rstrip("/")
@@ -47,6 +52,47 @@ class DualLlmConfig:
         model = (self.analysis_model or settings.llm_model or "deepseek-chat").strip()
         level = (self.analysis_thinking_level or "default").strip().lower()
         return base, key, model, level
+
+    def normalized_chat_models(self) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in self.chat_models or []:
+            if not isinstance(item, dict):
+                continue
+            m = str(item.get("model") or "").strip()
+            if not m or m in seen:
+                continue
+            seen.add(m)
+            lvl = str(item.get("thinking_level") or "default").strip().lower()
+            if lvl not in {"default", "minimal", "low", "medium", "high"}:
+                lvl = "default"
+            label = str(item.get("label") or "").strip() or m
+            out.append({"model": m, "label": label, "thinking_level": lvl})
+        return out
+
+    def effective_chat(self, selected_model: str | None = None) -> tuple[str, str, str, str]:
+        """
+        Resolve Channel 3 Q&A endpoint, key, model, and Admin-mapped thinking_level.
+        Users can only choose among Admin-enabled Channel 3 models; thinking_level is
+        strictly mapped from Admin's per-model configuration.
+        Falls back to Channel 2 only if Channel 3 is completely unconfigured.
+        """
+        models = self.normalized_chat_models()
+        c_base = (self.chat_base_url or "").strip().rstrip("/")
+        c_key = (self.chat_api_key or "").strip()
+        if c_base or c_key or models:
+            ana_base, ana_key, ana_model, ana_level = self.effective_analysis()
+            base = c_base or ana_base
+            key = c_key or ana_key
+            if models:
+                req_m = (selected_model or "").strip()
+                matched = next((x for x in models if x["model"] == req_m), None)
+                if matched is None and req_m:
+                    matched = next((x for x in models if x["model"].lower() == req_m.lower()), None)
+                chosen = matched or models[0]
+                return base, key, chosen["model"], chosen["thinking_level"]
+            return base, key, ana_model, ana_level
+        return self.effective_analysis()
 
 
 def normalize_latex_for_katex(text: str) -> str:
@@ -277,14 +323,16 @@ async def _call_gemini_native(
         return "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text"))
 
 
-async def _call_openai_chat(
+async def _call_direct_llm(
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    thinking_level: str,
     messages: list[dict[str, Any]],
-    override: DualLlmConfig,
-    use_vision: bool = False,
     temperature: float = 0.2,
     json_mode: bool = True,
 ) -> str:
-    base_url, api_key, model, thinking_level = override.effective_ocr() if use_vision else override.effective_analysis()
     if not api_key:
         raise RuntimeError("NO_LLM_API_KEY")
 
@@ -309,8 +357,8 @@ async def _call_openai_chat(
         "messages": messages,
         "temperature": temperature,
     }
-    if thinking_level in {"low", "medium", "high"}:
-        payload["reasoning_effort"] = thinking_level
+    if thinking_level in {"minimal", "low", "medium", "high"}:
+        payload["reasoning_effort"] = "low" if thinking_level == "minimal" else thinking_level
     async with httpx.AsyncClient(timeout=90.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
         if resp.status_code == 400 and "reasoning_effort" in payload:
@@ -319,6 +367,25 @@ async def _call_openai_chat(
         resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]
+
+
+async def _call_openai_chat(
+    messages: list[dict[str, Any]],
+    override: DualLlmConfig,
+    use_vision: bool = False,
+    temperature: float = 0.2,
+    json_mode: bool = True,
+) -> str:
+    base_url, api_key, model, thinking_level = override.effective_ocr() if use_vision else override.effective_analysis()
+    return await _call_direct_llm(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        thinking_level=thinking_level,
+        messages=messages,
+        temperature=temperature,
+        json_mode=json_mode,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -878,37 +945,25 @@ async def chat_with_persona(
     user_text: str,
     image_base64: str | None,
     override: DualLlmConfig,
-    preferred_channel: str = "analysis",
+    preferred_channel: str = "chat",
+    selected_model: str | None = None,
     temperature: float = 0.45,
 ) -> dict[str, Any]:
     """
-    Multi-turn Gemini-style Q&A engine supporting custom Admin preset prompts,
-    KaTeX mathematical formatting, multimodal image questions, and live interactive HTML artifacts.
+    Multi-turn Q&A engine backed by Admin-managed Channel 3 (with per-model thinking_level mapping):
+      - When `system_prompt` is empty (常规模式), ZERO system prompt is injected — the model answers purely on its own.
+      - When `system_prompt` is provided (简介重点模式), ONLY that exact preset prompt is sent.
     """
-    use_vision = bool(image_base64) or preferred_channel == "ocr"
-    _, api_key, model, _ = override.effective_ocr() if use_vision else override.effective_analysis()
+    if preferred_channel == "ocr":
+        base_url, api_key, model, thinking_level = override.effective_ocr()
+    else:
+        base_url, api_key, model, thinking_level = override.effective_chat(selected_model)
 
-    # If OCR channel has no key configured but analysis channel does (and no image), fallback cleanly
-    if not api_key and use_vision and not image_base64:
-        use_vision = False
-        _, api_key, model, _ = override.effective_analysis()
+    messages: list[dict[str, Any]] = []
+    clean_sys = (system_prompt or "").strip()
+    if clean_sys:
+        messages.append({"role": "system", "content": clean_sys})
 
-    sys_parts = [system_prompt.strip()] if system_prompt.strip() else [
-        "你是研错策 AI 助教，擅长考研数学、408 计算机专业基础与各类学科的深度答疑。"
-    ]
-    sys_parts.append(
-        "数学公式请严格使用标准 LaTeX（行内用 $...$，独立公式用 $$...$$），不要使用双反斜杠转义命令。"
-    )
-    if render_mode == "interactive_html":
-        sys_parts.append(
-            "当用户要求画图、演示、可视化或交互式小工具/闯关演示时，请在回复末尾附带一个完整的单文件自包含 ```html ... ``` 代码块（含 <!DOCTYPE html>、内联 CSS 与原生 JS/SVG/Canvas，不依赖外部不可达 CDN，支持响应式缩放与清晰交互控件），前端会自动将其渲染为可交互画布。"
-        )
-    elif render_mode == "auto":
-        sys_parts.append(
-            "若问题非常适合用交互式图像、动态演示或小工具展示，可附带一个单文件自包含的 ```html ... ``` 代码块，前端会自动在沙箱中实时渲染交互。"
-        )
-
-    messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
     # Keep last 16 turns for rich multi-turn context without blowing token limits
     for item in history[-16:]:
         r = item.get("role", "user")
@@ -922,7 +977,7 @@ async def chat_with_persona(
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": user_text.strip() or "请解析图片中的题目并给出清晰解答。"},
+                    {"type": "text", "text": user_text.strip() or "请看图回答。"},
                     {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{clean_b64}"}},
                 ],
             }
@@ -931,18 +986,21 @@ async def chat_with_persona(
         messages.append({"role": "user", "content": user_text.strip()})
 
     try:
-        reply_text = await _call_openai_chat(
+        reply_text = await _call_direct_llm(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            thinking_level=thinking_level,
             messages=messages,
-            override=override,
-            use_vision=use_vision,
             temperature=temperature,
             json_mode=False,
         )
-        html_artifact = extract_html_artifact(reply_text)
+        html_artifact = extract_html_artifact(reply_text) if render_mode == "interactive_html" else None
         return {
             "content": reply_text.strip(),
             "html_artifact": html_artifact,
             "model_used": model,
+            "thinking_level_used": thinking_level,
             "used_live_llm": True,
         }
     except Exception as exc:
@@ -950,9 +1008,10 @@ async def chat_with_persona(
         return {
             "content": (
                 f"云端大模型调用暂不可达（`{err_msg}`）。\n\n"
-                "请管理员在「设置 → 云端双通道大模型配置」中检查通道 Base URL、API Key 与模型名称是否正确。"
+                "请管理员在「设置 → 云端三通道模型配置」中检查通道三（AI 问答通道）的 Base URL、API Key 与已启用模型。"
             ),
             "html_artifact": None,
             "model_used": model or "offline",
+            "thinking_level_used": thinking_level,
             "used_live_llm": False,
         }

@@ -74,7 +74,7 @@ const INITIAL_STORE: PersistedDesktopState = {
 export const App: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
   const [store, setStore] = useState<PersistedDesktopState>(INITIAL_STORE);
-  const [appVersion, setAppVersion] = useState('1.0.9');
+  const [appVersion, setAppVersion] = useState('1.0.12');
 
   const [activeTab, setActiveTab] = useState<MainTab>('feedback');
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('exams');

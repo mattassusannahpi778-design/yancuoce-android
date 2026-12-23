@@ -1,16 +1,15 @@
 {
-    "versionCode":  12,
-    "versionName":  "1.0.11",
-    "releaseDate":  "2026-12-22",
+    "versionCode":  13,
+    "versionName":  "1.0.12",
+    "releaseDate":  "2026-12-23",
     "mandatory":  false,
     "changelog":  [
-                      "新增类 Gemini 网页端 AI 问答页，全端云端留存历史问答",
-                      "管理员可自由配置多套 AI 预设提示词、模型通道与交互式 HTML 画布模式",
-                      "实时沙箱渲染 AI 生成的交互式 HTML 教学页面（支持全屏与源码导出）",
-                      "3D 深夜加油站新增实时动态雨声（随雨量变化）、物理同步雷声与公路轿车立体声多普勒音效"
+                      "AI问答精简为常规模式（零提示词原生回答）与简介重点模式（内置answer-me-with-html结构化去废话规范）",
+                      "新增管理员第三通道（AI问答多模型池 + 逐模型绑定思考强度）与问答页顶部模型选择器",
+                      "重构年度学习报告签发台为单按钮签发当年报告，后端严格隔离当年数据不混读往年记录"
                   ],
-    "sha256":  "1d04b21b3480cda18dbac461a386ef6e5c04f8fccaf5708f5424768221d7322d",
-    "fileSizeBytes":  13376792,
+    "sha256":  "a687ed8fabe37a2e6e12cd7b23909da14bfb75062d728c4347ab8af505701463",
+    "fileSizeBytes":  13393176,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

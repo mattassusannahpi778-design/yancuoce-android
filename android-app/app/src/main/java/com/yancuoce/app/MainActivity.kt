@@ -113,8 +113,10 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
     val isAdminSaving by viewModel.isAdminSaving.collectAsState()
     val ocrModels by viewModel.ocrModels.collectAsState()
     val analysisModels by viewModel.analysisModels.collectAsState()
+    val chatModels by viewModel.chatModels.collectAsState()
     val isFetchingOcrModels by viewModel.isFetchingOcrModels.collectAsState()
     val isFetchingAnalysisModels by viewModel.isFetchingAnalysisModels.collectAsState()
+    val isFetchingChatModels by viewModel.isFetchingChatModels.collectAsState()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
@@ -301,11 +303,13 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         adminLlmConfig = adminLlmConfig,
                         ocrModels = ocrModels,
                         analysisModels = analysisModels,
+                        chatModels = chatModels,
                         isFetchingOcrModels = isFetchingOcrModels,
                         isFetchingAnalysisModels = isFetchingAnalysisModels,
+                        isFetchingChatModels = isFetchingChatModels,
                         isAdminSaving = isAdminSaving,
                         isPublishingAnnualReport = isPublishingAnnualReport,
-                        hasPublishedCurrentYearReport = publishedAnnualReports.isNotEmpty(),
+                        hasPublishedCurrentYearReport = publishedAnnualReports.containsKey(java.time.LocalDate.now().year),
                         mistakeCount = mistakes.size,
                         nodeCount = taxonomyNodes.size,
                         isSyncing = isSyncing,

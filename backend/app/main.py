@@ -21,7 +21,7 @@ import tempfile
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -116,8 +116,14 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
             analysis_base_url=settings.llm_base_url,
             analysis_api_key=settings.llm_api_key,
             analysis_model=settings.llm_model,
+            chat_base_url="",
+            chat_api_key="",
+            chat_models=[],
         )
     data = json.loads(row.value_json or "{}")
+    raw_chat_models = data.get("chat_models") or []
+    if not isinstance(raw_chat_models, list):
+        raw_chat_models = []
     return DualLlmConfig(
         ocr_base_url=data.get("ocr_base_url", ""),
         ocr_api_key=data.get("ocr_api_key", ""),
@@ -127,95 +133,104 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
         analysis_api_key=data.get("analysis_api_key", ""),
         analysis_model=data.get("analysis_model", ""),
         analysis_thinking_level=data.get("analysis_thinking_level", "medium"),
+        chat_base_url=data.get("chat_base_url", ""),
+        chat_api_key=data.get("chat_api_key", ""),
+        chat_models=raw_chat_models,
     )
 
 
+# Extracted & adapted from QingYunA/answer-me-with-html (SKILL.md Sections 1, 3, 4 & 6)
+# Preserves its exact conclusion-first, panelized information-shape structure and
+# ASD-STE100 / Simplified Technical Chinese "Say less" rules WITHOUT generating HTML/CSS/SVG.
+ANSWER_ME_WITH_HTML_CONCISE_PROMPT = """你采用「简介重点模式」（源自 answer-me-with-html 的结构化精简表达规范）。你不输出 HTML/CSS/SVG 代码，也不调用外部脚本，直接用高密度、结构化的纯 Markdown（数学公式用 `$...$` 与 `$$...$$`）按以下规则作答：
+
+## 1. 结论先行与分块结构
+- 开头第一段（1~2 句）直接给出核心结论或答案，不要加「导语：」标签，不要任何寒暄铺垫（禁止「下面我来介绍」「这是一个很好的问题」），事实说完立刻结束（禁止「综上所述」「希望对你有帮助」）。
+- 将复杂问题拆分为 3~8 个 `##` 板块，每个板块只回答一个子问题；简单问题用 2~4 个板块即可，绝不为凑篇幅硬加板块。
+- 回复语言严格跟随用户提问语言。
+
+## 2. 按信息形状选择最紧凑的呈现形式
+- **流程 / 调用链 / 架构 / 状态转移 / 分支决策**：用简洁文本流程（如 `A -> B: 动作`）或有序步骤，每步只写一个动作，条件前置（如「若构建失败，先读错误日志」）。
+- **多维对比 / 优缺点 / 能否清单**：用 Markdown 表格，状态列直接用 `✓` / `✗` / `!` 标注，不写冗长段落。
+- **层级 / 目录 / 知识体系**：用缩进树形列表（`项 — 一句话说明`）。
+- **关键结论 / 避坑警示**：用引用块 `> **结论 / 注意：** ...` 突出。
+- **历史 / 阶段演进**：用 `时间/阶段 | 标题 | 关键变化` 紧凑列出。
+- **数学推导与公式**：行内公式用 `$...$`，长公式独立用 `$$...$$`，去掉一切过渡废话。
+- 严禁编造数据；无真实数据时不虚构数字；未核实的事实必须直接标明「未核实」并说明核查方法，不用「可能/大概」遮掩。
+
+## 3. 极简表达纪律（Say Less / ASD-STE100 原则）
+- **每个事实只说一次**：表格、步骤或公式里已呈现的信息，正文不要重复叙述。
+- **一句一事实，同名一贯**：同一概念全文只用一个名称，不来回换词。
+- **短句短段**：步骤单句尽量 ≤ 35 字（英文 ≤ 20 词），说明单句 ≤ 45 字（英文 ≤ 25 词）；每段不超过 5~6 句，超出改用列表。
+- **清除空话套话**：禁用「进行优化→优化」「赋能」「值得注意的是」「综上所述」等注水词；避免单句出现 3 个以上「的」；列表尽量列全或指明完整来源，不以「等 / etc.」敷衍收尾。
+- 不描述你的思考过程（不写「我先分析了……然后……」），直接交付结果与依据。"""
+
+
+LEGACY_DEFAULT_PERSONA_IDS = {
+    "persona-kaoyan-tutor",
+    "persona-interactive-canvas",
+    "persona-408-coach",
+}
+
+
 async def seed_default_personas(db: AsyncSession) -> None:
-    """Seed starter AI personas once; Admin can freely edit, add, or delete any persona anytime."""
+    """
+    Guarantee the exact two canonical Q&A modes exist:
+      1) 常规模式 (mode-standard): ZERO system prompt — pure model answer
+      2) 简介重点模式 (mode-concise): answer-me-with-html structured concise Markdown prompt
+    Automatically cleans up legacy 3-persona system defaults on upgrade.
+    """
     existing = (await db.execute(select(AiPersona))).scalars().all()
-    if existing:
-        return
-    starters = [
-        AiPersona(
-            id="persona-kaoyan-tutor",
-            name="考研全科深度导师",
-            description="数学真题推导、408 底层原理解析与命题陷阱拆解",
-            icon_key="sparkles",
-            system_prompt=(
-                "你是「研错策」首席考研辅导专家，精通考研数学（一/二/三）与 408 计算机学科专业基础。\n"
-                "回答原则：\n"
-                "1. 先用一句话直击核心思路与考点归属；\n"
-                "2. 分步严谨推导，所有公式使用标准 KaTeX LaTeX；\n"
-                "3. 末尾单独标注【高频易错陷阱】与【一题多解/提速技巧】。"
-            ),
-            render_mode="auto",
-            preferred_channel="analysis",
-            temperature=0.35,
-            starter_prompts_json=json.dumps(
-                [
-                    "帮我总结二重积分极坐标定限的 4 种必考坑点",
-                    "408 操作系统 PV 信号量如何彻底避免死锁？给一套万能模板",
-                    "线性代数二次型正交化与配方法什么时候该选哪一种？",
-                ],
-                ensure_ascii=False,
-            ),
-            sort_order=10,
-            is_active=True,
-            created_by="system",
-        ),
-        AiPersona(
-            id="persona-interactive-canvas",
-            name="交互式 HTML 教学画板",
-            description="把抽象公式、积分区域、算法流程或闯关测验画成可交互 HTML",
-            icon_key="code",
-            system_prompt=(
-                "你是顶级交互式教学可视化工程师，擅长把复杂的考研数学几何直观、物理过程、408 算法/数据结构或互动闯关测验做成美观、精致、可直接操作的单文件 HTML 互动页面。\n"
-                "每次回答请先给出 3~5 行精炼文字要点，随后必须输出一个完整的 ```html ... ``` 单文件代码（深色或纸质高对比度现代排版，内联 CSS + 原生 Canvas/SVG/JS，带滑块、按钮或分步演示交互，零外部 CDN 依赖）。"
-            ),
-            render_mode="interactive_html",
-            preferred_channel="analysis",
-            temperature=0.5,
-            starter_prompts_json=json.dumps(
-                [
-                    "画一个可拖拽调节参数的偏心圆极坐标二重积分区域交互演示",
-                    "做一个二叉树前/中/后序遍历与线索化的单步动画交互画板",
-                    "把「微分中值定理构造辅助函数」做成一个 5 关互动闯关小游戏",
-                ],
-                ensure_ascii=False,
-            ),
-            sort_order=20,
-            is_active=True,
-            created_by="system",
-        ),
-        AiPersona(
-            id="persona-408-coach",
-            name="408 硬核源码与真题教练",
-            description="数据结构、计组、OS、计网大题评分点与代码模板精讲",
-            icon_key="cpu",
-            system_prompt=(
-                "你是 408 计算机考研命题研究专家，回答数据结构、计算机组成原理、操作系统、计算机网络问题时：\n"
-                "1. 算法题给出最优时间/空间复杂度、清晰 C/C++ 伪代码与边界用例；\n"
-                "2. 计组/OS/计网题画出清晰的步骤表、状态转移或地址拆分结构；\n"
-                "3. 严格对照 408 真题踩分点给出答题话术。"
-            ),
-            render_mode="auto",
-            preferred_channel="analysis",
-            temperature=0.35,
-            starter_prompts_json=json.dumps(
-                [
-                    "Cache 组相联映射的地址划分、标记位与有效位计算全流程",
-                    "TCP 拥塞控制慢开始、拥塞避免与快重传快恢复画图讲解",
-                    "写出 408 统考标准的高分 C 语言双向链表/快排划分模板",
-                ],
-                ensure_ascii=False,
-            ),
-            sort_order=30,
-            is_active=True,
-            created_by="system",
-        ),
-    ]
-    db.add_all(starters)
-    await db.commit()
+    by_id = {p.id: p for p in existing}
+
+    changed = False
+    # Clean up old unrequested 3 system personas if still present
+    for legacy_id in LEGACY_DEFAULT_PERSONA_IDS:
+        old = by_id.get(legacy_id)
+        if old is not None and old.created_by == "system":
+            await db.delete(old)
+            changed = True
+
+    if "mode-standard" not in by_id:
+        db.add(
+            AiPersona(
+                id="mode-standard",
+                name="常规模式",
+                description="不附加任何预设提示词，直接请求所选云端模型，由模型原样自由作答。",
+                icon_key="sparkles",
+                system_prompt="",
+                render_mode="markdown",
+                preferred_channel="chat",
+                temperature=0.7,
+                starter_prompts_json="[]",
+                sort_order=10,
+                is_active=True,
+                created_by="system",
+            )
+        )
+        changed = True
+
+    if "mode-concise" not in by_id:
+        db.add(
+            AiPersona(
+                id="mode-concise",
+                name="简介重点模式",
+                description="内置 answer-me-with-html 精简结构化提示词：结论先行、分块拆解、表格与步骤直击重点、剔除废话，无需 HTML 沙箱直接输出高密度要点。",
+                icon_key="list",
+                system_prompt=ANSWER_ME_WITH_HTML_CONCISE_PROMPT,
+                render_mode="markdown",
+                preferred_channel="chat",
+                temperature=0.35,
+                starter_prompts_json="[]",
+                sort_order=20,
+                is_active=True,
+                created_by="system",
+            )
+        )
+        changed = True
+
+    if changed:
+        await db.commit()
 
 
 @asynccontextmanager
@@ -335,6 +350,12 @@ class ImportExamMarkdownRequest(BaseModel):
     markdown: str
 
 
+class ChatModelEntryRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=128)
+    label: str = ""
+    thinking_level: str = "default"  # default | minimal | low | medium | high
+
+
 class AdminDualLlmConfigRequest(BaseModel):
     ocr_base_url: str = ""
     ocr_api_key: str = ""
@@ -344,10 +365,13 @@ class AdminDualLlmConfigRequest(BaseModel):
     analysis_api_key: str = ""
     analysis_model: str = ""
     analysis_thinking_level: str = "medium"
+    chat_base_url: str | None = None
+    chat_api_key: str | None = None
+    chat_models: list[ChatModelEntryRequest] | None = None
 
 
 class AdminFetchModelsRequest(BaseModel):
-    channel: str = "ocr"  # ocr | analysis
+    channel: str = "ocr"  # ocr | analysis | chat
     base_url: str = ""
     api_key: str = ""
 
@@ -370,7 +394,7 @@ class SyncPushRequest(BaseModel):
 
 
 class AdminPublishAnnualReportsRequest(BaseModel):
-    year: int = 2026
+    year: int | None = None  # Defaults dynamically to current calendar year (UTC+8)
     target_username: str | None = None  # None -> generate & publish for ALL users!
 
 
@@ -597,6 +621,9 @@ async def get_admin_llm_config(
     cfg = await load_dual_llm_config(db)
     ocr_url, ocr_key, ocr_model, ocr_level = cfg.effective_ocr()
     ana_url, ana_key, ana_model, ana_level = cfg.effective_analysis()
+    chat_url = (cfg.chat_base_url or "").strip()
+    chat_key = (cfg.chat_api_key or "").strip()
+    chat_models = cfg.normalized_chat_models()
     return {
         "ocr_base_url": ocr_url,
         "ocr_api_key_masked": _mask_key(ocr_key),
@@ -608,6 +635,10 @@ async def get_admin_llm_config(
         "analysis_has_key": bool(ana_key),
         "analysis_model": ana_model,
         "analysis_thinking_level": ana_level,
+        "chat_base_url": chat_url,
+        "chat_api_key_masked": _mask_key(chat_key),
+        "chat_has_key": bool(chat_key),
+        "chat_models": chat_models,
     }
 
 
@@ -618,6 +649,36 @@ async def update_admin_llm_config(
     db: AsyncSession = Depends(get_db),
 ):
     existing_cfg = await load_dual_llm_config(db)
+    if req.chat_models is not None:
+        cleaned_chat_models: list[dict[str, str]] = []
+        seen_m: set[str] = set()
+        for item in req.chat_models:
+            m = item.model.strip()
+            if not m or m in seen_m:
+                continue
+            seen_m.add(m)
+            lvl = (item.thinking_level or "default").strip().lower()
+            if lvl not in {"default", "minimal", "low", "medium", "high"}:
+                lvl = "default"
+            cleaned_chat_models.append({
+                "model": m,
+                "label": item.label.strip() or m,
+                "thinking_level": lvl,
+            })
+    else:
+        cleaned_chat_models = existing_cfg.normalized_chat_models()
+
+    chat_base = (
+        req.chat_base_url.strip()
+        if req.chat_base_url is not None
+        else existing_cfg.chat_base_url
+    )
+    chat_key = (
+        req.chat_api_key.strip()
+        if (req.chat_api_key is not None and req.chat_api_key.strip())
+        else existing_cfg.chat_api_key
+    )
+
     merged = {
         "ocr_base_url": req.ocr_base_url.strip() or existing_cfg.ocr_base_url,
         "ocr_api_key": req.ocr_api_key.strip() if req.ocr_api_key.strip() else existing_cfg.ocr_api_key,
@@ -627,6 +688,9 @@ async def update_admin_llm_config(
         "analysis_api_key": req.analysis_api_key.strip() if req.analysis_api_key.strip() else existing_cfg.analysis_api_key,
         "analysis_model": req.analysis_model.strip() or existing_cfg.analysis_model,
         "analysis_thinking_level": (req.analysis_thinking_level or existing_cfg.analysis_thinking_level or "medium").strip().lower(),
+        "chat_base_url": chat_base,
+        "chat_api_key": chat_key,
+        "chat_models": cleaned_chat_models,
     }
     row = (await db.execute(select(SystemConfig).where(SystemConfig.key == "dual_llm_config"))).scalar_one_or_none()
     if row is None:
@@ -653,6 +717,9 @@ async def update_admin_llm_config(
         "analysis_model": merged["analysis_model"],
         "analysis_thinking_level": merged["analysis_thinking_level"],
         "analysis_has_key": bool(merged["analysis_api_key"]),
+        "chat_base_url": merged["chat_base_url"],
+        "chat_has_key": bool(merged["chat_api_key"]),
+        "chat_models": merged["chat_models"],
     }
 
 
@@ -662,10 +729,13 @@ async def fetch_admin_llm_models(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Auto-fetch live model list from Gemini native or OpenAI-compatible provider."""
+    """Auto-fetch live model list from Gemini native or OpenAI-compatible provider (Channel 1 / 2 / 3)."""
     cfg = await load_dual_llm_config(db)
     if req.channel == "analysis":
         saved_url, saved_key, _, _ = cfg.effective_analysis()
+    elif req.channel == "chat":
+        saved_url = (cfg.chat_base_url or "").strip()
+        saved_key = (cfg.chat_api_key or "").strip()
     else:
         saved_url, saved_key, _, _ = cfg.effective_ocr()
 
@@ -1504,7 +1574,12 @@ async def admin_publish_annual_reports(
     Regular users CANNOT trigger LLM generation directly.
     """
     cfg = await load_dual_llm_config(db)
-    year = int(req.year)
+    tz_cn = timezone(timedelta(hours=8))
+    year = int(req.year) if req.year is not None else datetime.now(tz_cn).year
+    year_start_utc = datetime(year, 1, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
+    year_end_utc = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
+    year_start_iso = f"{year}-01-01"
+    year_end_iso = f"{year}-12-31"
 
     user_stmt = select(User)
     if req.target_username and req.target_username.strip():
@@ -1516,25 +1591,57 @@ async def admin_publish_annual_reports(
     published_count = 0
     live_llm_count = 0
     for u in target_users:
+        # Strictly isolate ALL metrics to ONLY the target year (never mix previous/other years!)
         stats = (
             await db.execute(
                 select(StudyDailyStat).where(
                     StudyDailyStat.user_id == u.id,
-                    StudyDailyStat.date_iso.like(f"{year}-%"),
+                    StudyDailyStat.date_iso >= year_start_iso,
+                    StudyDailyStat.date_iso <= year_end_iso,
                 )
             )
         ).scalars().all()
         user_mistakes = (
             await db.execute(
-                select(Mistake).where(Mistake.user_id == u.id, Mistake.deleted == False)  # noqa: E712
+                select(Mistake).where(
+                    Mistake.user_id == u.id,
+                    Mistake.deleted == False,  # noqa: E712
+                    Mistake.created_at >= year_start_utc,
+                    Mistake.created_at < year_end_utc,
+                )
             )
         ).scalars().all()
         user_reviews = (
-            await db.execute(select(ReviewLog).where(ReviewLog.user_id == u.id))
+            await db.execute(
+                select(ReviewLog).where(
+                    ReviewLog.user_id == u.id,
+                    ReviewLog.reviewed_at >= year_start_utc,
+                    ReviewLog.reviewed_at < year_end_utc,
+                )
+            )
         ).scalars().all()
 
         total_sec = sum(s.total_seconds for s in stats)
-        active_days = sum(1 for s in stats if s.total_seconds >= 60)
+        active_dates: list[date] = []
+        for s in stats:
+            if s.total_seconds >= 60:
+                try:
+                    active_dates.append(date.fromisoformat(s.date_iso[:10]))
+                except Exception:
+                    pass
+        active_dates = sorted(set(active_dates))
+        active_days = len(active_dates)
+        longest_streak = 0
+        cur_streak = 0
+        prev_d: date | None = None
+        for d in active_dates:
+            if prev_d is not None and (d - prev_d).days == 1:
+                cur_streak += 1
+            else:
+                cur_streak = 1
+            if cur_streak > longest_streak:
+                longest_streak = cur_streak
+            prev_d = d
         avg_daily_sec = total_sec // active_days if active_days > 0 else 0
         monthly_min: dict[str, int] = {}
         for m in range(1, 13):
@@ -1564,12 +1671,12 @@ async def admin_publish_annual_reports(
         summary_payload = {
             "year": year,
             "display_name": u.display_name or u.username,
-            "exam_category": "考研",
-            "target_school": u.target_exam or "理想院校",
+            "exam_category": u.exam_category or "考研",
+            "target_school": u.target_school or u.target_exam or "理想院校",
             "total_seconds": total_sec,
             "active_days": active_days,
             "avg_daily_seconds": avg_daily_sec,
-            "longest_streak": active_days,
+            "longest_streak": longest_streak,
             "late_night_seconds": late_night_sec,
             "peak_hour_label": f"{peak_hour:02d}:00",
             "peak_month_label": f"{year}-{peak_month_k}",
@@ -1913,7 +2020,8 @@ class SendChatMessageRequest(BaseModel):
     content: str = ""
     image_base64: str | None = None
     persona_id: str | None = None
-    channel_override: str | None = None  # analysis | ocr
+    model_name: str | None = None  # User-selected model from Admin's Channel 3 roster
+    channel_override: str | None = None  # chat | analysis | ocr
 
 
 def _serialize_persona(p: AiPersona) -> dict[str, Any]:
@@ -1964,6 +2072,34 @@ def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
     }
 
 
+@app.get("/api/v1/chat/models")
+async def list_chat_models(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Returns Admin-approved Channel 3 Q&A models for the top-bar model selector.
+    Never exposes API keys or lets users override Admin's thinking_level mapping.
+    """
+    cfg = await load_dual_llm_config(db)
+    models = cfg.normalized_chat_models()
+    if models:
+        safe_models = [{"model": m["model"], "label": m["label"]} for m in models]
+        return {
+            "models": safe_models,
+            "default_model": safe_models[0]["model"],
+            "channel_configured": True,
+        }
+    # Graceful fallback to Channel 2 model if Admin has not yet configured Channel 3
+    _, _, ana_model, _ = cfg.effective_analysis()
+    fallback_m = ana_model or "未配置模型"
+    return {
+        "models": [{"model": fallback_m, "label": fallback_m}],
+        "default_model": fallback_m,
+        "channel_configured": False,
+    }
+
+
 @app.get("/api/v1/chat/personas")
 async def list_chat_personas(
     include_inactive: bool = False,
@@ -1991,7 +2127,7 @@ async def admin_create_persona(
         icon_key=(req.icon_key or "sparkles").strip()[:32],
         system_prompt=req.system_prompt.strip(),
         render_mode=req.render_mode if req.render_mode in {"auto", "markdown", "interactive_html"} else "auto",
-        preferred_channel=req.preferred_channel if req.preferred_channel in {"analysis", "ocr"} else "analysis",
+        preferred_channel=req.preferred_channel if req.preferred_channel in {"chat", "analysis", "ocr"} else "chat",
         temperature=max(0.0, min(1.5, float(req.temperature))),
         starter_prompts_json=json.dumps([x.strip() for x in req.starter_prompts if x.strip()], ensure_ascii=False),
         sort_order=int(req.sort_order),
@@ -2019,7 +2155,7 @@ async def admin_update_persona(
     p.icon_key = (req.icon_key or "sparkles").strip()[:32]
     p.system_prompt = req.system_prompt.strip()
     p.render_mode = req.render_mode if req.render_mode in {"auto", "markdown", "interactive_html"} else "auto"
-    p.preferred_channel = req.preferred_channel if req.preferred_channel in {"analysis", "ocr"} else "analysis"
+    p.preferred_channel = req.preferred_channel if req.preferred_channel in {"chat", "analysis", "ocr"} else "chat"
     p.temperature = max(0.0, min(1.5, float(req.temperature)))
     p.starter_prompts_json = json.dumps([x.strip() for x in req.starter_prompts if x.strip()], ensure_ascii=False)
     p.sort_order = int(req.sort_order)
@@ -2208,16 +2344,17 @@ async def send_chat_message(
 
     await db.flush()
 
-    channel = req.channel_override or (persona.preferred_channel if persona else "analysis")
+    channel = req.channel_override or (persona.preferred_channel if persona else "chat")
     ai_res = await chat_with_persona(
         system_prompt=persona.system_prompt if persona else "",
-        render_mode=persona.render_mode if persona else "auto",
+        render_mode=persona.render_mode if persona else "markdown",
         history=history_dicts,
         user_text=text,
         image_base64=req.image_base64,
         override=dual_cfg,
         preferred_channel=channel,
-        temperature=float(persona.temperature if persona else 0.45),
+        selected_model=req.model_name,
+        temperature=float(persona.temperature if persona else 0.7),
     )
 
     now_a = utcnow()

@@ -7,7 +7,6 @@ import android.webkit.WebView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,25 +16,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,10 +71,30 @@ import com.yancuoce.app.data.prefs.UserSettings
 import com.yancuoce.app.network.CloudAiPersona
 import com.yancuoce.app.network.CloudApiClient
 import com.yancuoce.app.network.CloudChatMessage
+import com.yancuoce.app.network.CloudChatModelOption
 import com.yancuoce.app.network.CloudChatSession
 import com.yancuoce.app.ui.components.LatexMathView
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 import kotlinx.coroutines.launch
+
+private val DEFAULT_TWO_MODES = listOf(
+    CloudAiPersona(
+        id = "mode-standard",
+        name = "常规模式",
+        description = "不附加任何预设提示词，直接请求所选云端模型，由模型原样自由作答。",
+        systemPrompt = "",
+        renderMode = "markdown",
+        preferredChannel = "chat",
+    ),
+    CloudAiPersona(
+        id = "mode-concise",
+        name = "简介重点模式",
+        description = "采用 answer-me-with-html 精简结构化提示词：结论先行、分块拆解、表格与步骤提炼核心重点、剔除废话，无需 HTML 沙箱直接输出高密度要点。",
+        systemPrompt = "",
+        renderMode = "markdown",
+        preferredChannel = "chat",
+    ),
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,8 +105,12 @@ fun AiChatScreen(
     val palette = LocalEditorialColors.current
     val scope = rememberCoroutineScope()
 
-    var personas by remember { mutableStateOf<List<CloudAiPersona>>(emptyList()) }
-    var activePersonaId by remember { mutableStateOf<String?>(null) }
+    var personas by remember { mutableStateOf(DEFAULT_TWO_MODES) }
+    var activePersonaId by remember { mutableStateOf(DEFAULT_TWO_MODES.first().id) }
+    var availableModels by remember { mutableStateOf<List<CloudChatModelOption>>(emptyList()) }
+    var selectedModel by remember { mutableStateOf<String?>(null) }
+    var modelDropdownExpanded by remember { mutableStateOf(false) }
+
     var sessions by remember { mutableStateOf<List<CloudChatSession>>(emptyList()) }
     var activeSessionId by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf<List<CloudChatMessage>>(emptyList()) }
@@ -102,8 +130,19 @@ fun AiChatScreen(
     LaunchedEffect(settings.authToken, settings.cloudBaseUrl) {
         if (!settings.isLoggedIn) return@LaunchedEffect
         runCatching { api.fetchChatPersonas(settings) }.onSuccess { list ->
-            personas = list
-            if (activePersonaId == null) activePersonaId = list.firstOrNull()?.id
+            val filtered = list.take(2)
+            if (filtered.isNotEmpty()) {
+                personas = filtered
+                if (filtered.none { it.id == activePersonaId }) {
+                    activePersonaId = filtered.first().id
+                }
+            }
+        }
+        runCatching { api.fetchChatModels(settings) }.onSuccess { list ->
+            availableModels = list
+            if (selectedModel == null || list.none { it.model == selectedModel }) {
+                selectedModel = list.firstOrNull()?.model
+            }
         }
         runCatching { api.fetchChatSessions(settings) }.onSuccess { sessions = it }
     }
@@ -118,7 +157,10 @@ fun AiChatScreen(
             .onFailure { errorMsg = it.message }
     }
 
-    val currentPersona = personas.firstOrNull { it.id == activePersonaId } ?: personas.firstOrNull()
+    val currentPersona = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
+    val currentModelLabel = availableModels.firstOrNull { it.model == selectedModel }?.label
+        ?: selectedModel
+        ?: "默认模型"
 
     fun sendPrompt(raw: String) {
         val text = raw.trim()
@@ -133,7 +175,7 @@ fun AiChatScreen(
                     val created = api.createChatSession(
                         settings = settings,
                         title = text.take(24),
-                        personaId = currentPersona?.id,
+                        personaId = currentPersona.id,
                     )
                     sid = created.id
                     sessions = listOf(created) + sessions
@@ -150,7 +192,8 @@ fun AiChatScreen(
                     settings = settings,
                     sessionId = sid,
                     content = text,
-                    personaId = currentPersona?.id,
+                    personaId = currentPersona.id,
+                    modelName = selectedModel,
                 )
                 messages = messages.filterNot { it.id == tempMsg.id } + pair.first + pair.second
                 sessions = listOf(updatedSession) + sessions.filterNot { it.id == updatedSession.id }
@@ -167,119 +210,186 @@ fun AiChatScreen(
             .fillMaxSize()
             .background(palette.paperCanvas),
     ) {
-        // Top Action Bar: History drawer + Active Persona + New Chat
+        // Top Action Bar: History + Model Selector (Blue Area) + New Chat
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showHistorySheet = true }) {
-                    Icon(Icons.Outlined.History, contentDescription = "历史对话", tint = palette.inkPrimary)
-                }
-                Text(
-                    text = currentPersona?.name ?: "AI 问答助手",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            TextButton(onClick = {
-                activeSessionId = null
-                messages = emptyList()
-            }) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("新对话")
-            }
-        }
-
-        // Persona Switcher Chips
-        if (personas.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            IconButton(
+                onClick = { showHistorySheet = true },
+                modifier = Modifier.size(38.dp),
             ) {
-                personas.forEach { p ->
-                    val selected = p.id == currentPersona?.id
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) palette.prussianCobaltSoft else palette.paperElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) palette.prussianCobalt else palette.hairline,
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { activePersonaId = p.id },
+                Icon(Icons.Outlined.History, contentDescription = "历史对话", tint = palette.inkPrimary)
+            }
+
+            // Blue-zone Model Selector Pill (maps to Admin's Channel 3 models & thinking levels)
+            Box(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = palette.paperElevated,
+                    border = BorderStroke(1.dp, palette.hairline),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            if (availableModels.isNotEmpty()) {
+                                modelDropdownExpanded = true
+                            }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = if (p.renderMode == "interactive_html") "${p.name} · HTML" else p.name,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            text = currentModelLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) palette.prussianCobalt else palette.inkSecondary,
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (availableModels.size > 1) {
+                            Icon(
+                                Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "切换模型",
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = modelDropdownExpanded && availableModels.isNotEmpty(),
+                    onDismissRequest = { modelDropdownExpanded = false },
+                    modifier = Modifier
+                        .background(palette.paperElevated)
+                        .heightIn(max = 280.dp),
+                ) {
+                    availableModels.forEach { opt ->
+                        val isCurrent = opt.model == selectedModel
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = opt.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isCurrent) palette.prussianCobalt else palette.inkPrimary,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                    if (isCurrent) {
+                                        Spacer(Modifier.width(10.dp))
+                                        Icon(
+                                            Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = palette.prussianCobalt,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                selectedModel = opt.model
+                                modelDropdownExpanded = false
+                            },
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+
+            TextButton(
+                onClick = {
+                    activeSessionId = null
+                    messages = emptyList()
+                    errorMsg = null
+                },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("新对话", style = MaterialTheme.typography.labelMedium)
+            }
         }
 
-        // Chat Body
+        // Exactly TWO Mode Chips: 常规模式 / 简介重点模式
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            personas.forEach { mode ->
+                val selected = mode.id == currentPersona.id
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) palette.prussianCobaltSoft else palette.paperElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) palette.prussianCobalt else palette.hairline,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { activePersonaId = mode.id },
+                ) {
+                    Text(
+                        text = mode.name,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) palette.prussianCobalt else palette.inkSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+
+        // Chat Body: clean mode explanation ONLY before first question, disappears immediately once chatting
         if (messages.isEmpty() && !isSending) {
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(palette.prussianCobaltSoft),
-                    contentAlignment = Alignment.Center,
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.paperElevated,
+                    border = BorderStroke(1.dp, palette.hairline),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = palette.prussianCobalt)
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = currentPersona?.name ?: "研错策 AI",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = palette.inkPrimary,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = currentPersona?.description?.ifBlank { "多端同步历史问答，支持 LaTeX 推导与交互式 HTML 画布" }
-                        ?: "多端同步历史问答，支持 LaTeX 推导与交互式 HTML 画布",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary,
-                )
-                Spacer(Modifier.height(16.dp))
-                currentPersona?.starterPrompts?.take(3)?.forEach { sp ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { sendPrompt(sp) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.paperElevated,
-                        border = BorderStroke(1.dp, palette.hairline),
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = currentPersona.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = currentPersona.description.ifBlank {
+                                if (currentPersona.id == "mode-concise") {
+                                    "结论先行、分块拆解、表格与步骤提炼核心重点，剔除冗余废话。"
+                                } else {
+                                    "不附加任何预设提示词，直接请求所选模型自由回答。"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp,
                         )
                     }
                 }
@@ -317,12 +427,26 @@ fun AiChatScreen(
                             border = BorderStroke(1.dp, palette.hairline),
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = msg.personaName.ifBlank { "研错策 AI" },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.prussianCobalt,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = msg.personaName.ifBlank { currentPersona.name },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.prussianCobalt,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    if (msg.modelUsed.isNotBlank()) {
+                                        Text(
+                                            text = "· ${msg.modelUsed}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.inkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 val cleanedProse = if (msg.htmlArtifact != null) {
                                     msg.content.replace(Regex("```html[\\s\\S]*?```", RegexOption.IGNORE_CASE), "")
@@ -341,14 +465,14 @@ fun AiChatScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = "实时交互 HTML 画布",
+                                            text = "交互预览",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = palette.jadeMastery,
                                         )
                                         TextButton(onClick = { fullscreenHtml = msg.htmlArtifact }) {
                                             Icon(Icons.Outlined.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("全屏交互")
+                                            Text("全屏")
                                         }
                                     }
                                     SandboxedHtmlWebView(
@@ -371,7 +495,7 @@ fun AiChatScreen(
                             modifier = Modifier.padding(8.dp),
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text("AI 正在思考回答…", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                            Text("正在等待模型回答…", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
                         }
                     }
                 }
@@ -387,7 +511,7 @@ fun AiChatScreen(
             )
         }
 
-        // Bottom Composer (WorkspaceHubScreen already reserves bottom dock clearance)
+        // Bottom Composer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -399,7 +523,7 @@ fun AiChatScreen(
                 value = inputText,
                 onValueChange = { inputText = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("提问或让 AI 画交互式 HTML…", fontSize = 13.sp) },
+                placeholder = { Text("输入你的问题…", fontSize = 13.sp) },
                 maxLines = 3,
                 shape = RoundedCornerShape(22.dp),
             )
@@ -424,7 +548,7 @@ fun AiChatScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                Text("全部历史对话（手机与电脑互通）", style = MaterialTheme.typography.titleMedium)
+                Text("历史对话（手机与电脑互通）", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 if (sessions.isEmpty()) {
                     Text("暂无云端历史对话", color = palette.inkMuted, modifier = Modifier.padding(vertical = 20.dp))
@@ -468,7 +592,6 @@ fun AiChatScreen(
         }
     }
 
-    // Fullscreen Interactive HTML Dialog
     if (!fullscreenHtml.isNullOrBlank()) {
         Dialog(
             onDismissRequest = { fullscreenHtml = null },

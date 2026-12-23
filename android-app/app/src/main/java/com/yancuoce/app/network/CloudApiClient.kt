@@ -43,6 +43,17 @@ data class AuthResponse(
     val role: String,
 )
 
+data class AdminChatModelEntry(
+    val model: String,
+    val label: String = model,
+    val thinkingLevel: String = "default",
+)
+
+data class CloudChatModelOption(
+    val model: String,
+    val label: String = model,
+)
+
 data class AdminDualLlmConfig(
     val ocrBaseUrl: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",
     val ocrApiKeyMasked: String = "",
@@ -54,6 +65,10 @@ data class AdminDualLlmConfig(
     val analysisHasKey: Boolean = false,
     val analysisModel: String = "deepseek-chat",
     val analysisThinkingLevel: String = "medium",
+    val chatBaseUrl: String = "",
+    val chatApiKeyMasked: String = "",
+    val chatHasKey: Boolean = false,
+    val chatModels: List<AdminChatModelEntry> = emptyList(),
 )
 
 data class OcrExtractionResult(
@@ -240,6 +255,16 @@ class CloudApiClient {
             .get()
             .build()
         val obj = json.parseToJsonElement(executeJson(req)).jsonObject
+        val chatModelList = (obj["chat_models"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+            val mObj = el.jsonObject
+            val mName = mObj["model"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (mName.isBlank()) return@mapNotNull null
+            AdminChatModelEntry(
+                model = mName,
+                label = mObj["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: mName,
+                thinkingLevel = mObj["thinking_level"]?.jsonPrimitive?.contentOrNull ?: "default",
+            )
+        }
         AdminDualLlmConfig(
             ocrBaseUrl = obj["ocr_base_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             ocrApiKeyMasked = obj["ocr_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -251,6 +276,10 @@ class CloudApiClient {
             analysisHasKey = obj["analysis_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
             analysisModel = obj["analysis_model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             analysisThinkingLevel = obj["analysis_thinking_level"]?.jsonPrimitive?.contentOrNull ?: "medium",
+            chatBaseUrl = obj["chat_base_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            chatApiKeyMasked = obj["chat_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            chatHasKey = obj["chat_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
+            chatModels = chatModelList,
         )
     }
 
@@ -284,6 +313,9 @@ class CloudApiClient {
         analysisApiKey: String,
         analysisModel: String,
         analysisThinkingLevel: String,
+        chatBaseUrl: String,
+        chatApiKey: String,
+        chatModels: List<AdminChatModelEntry>,
     ): AdminDualLlmConfig = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("ocr_base_url", ocrBaseUrl)
@@ -294,6 +326,22 @@ class CloudApiClient {
             put("analysis_api_key", analysisApiKey)
             put("analysis_model", analysisModel)
             put("analysis_thinking_level", analysisThinkingLevel)
+            put("chat_base_url", chatBaseUrl)
+            put("chat_api_key", chatApiKey)
+            put(
+                "chat_models",
+                buildJsonArray {
+                    chatModels.forEach { entry ->
+                        add(
+                            buildJsonObject {
+                                put("model", entry.model)
+                                put("label", entry.label.ifBlank { entry.model })
+                                put("thinking_level", entry.thinkingLevel)
+                            }
+                        )
+                    }
+                },
+            )
         }.toString().toRequestBody(jsonMedia)
         val req = Request.Builder()
             .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/admin/llm-config")
@@ -998,6 +1046,25 @@ class CloudApiClient {
         return root["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
     }
 
+    suspend fun fetchChatModels(settings: UserSettings): List<CloudChatModelOption> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/models")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            val root = json.parseToJsonElement(executeJson(req)).jsonObject
+            (root["models"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+                val o = el.jsonObject
+                val m = o["model"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (m.isBlank()) return@mapNotNull null
+                CloudChatModelOption(
+                    model = m,
+                    label = o["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: m,
+                )
+            }
+        }
+
     suspend fun fetchChatPersonas(settings: UserSettings): List<CloudAiPersona> =
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
@@ -1104,10 +1171,12 @@ class CloudApiClient {
         sessionId: String,
         content: String,
         personaId: String? = null,
+        modelName: String? = null,
     ): Pair<CloudChatSession, Pair<CloudChatMessage, CloudChatMessage>> = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("content", content)
             if (!personaId.isNullOrBlank()) put("persona_id", personaId)
+            if (!modelName.isNullOrBlank()) put("model_name", modelName)
         }.toString().toRequestBody(jsonMedia)
         val req = Request.Builder()
             .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions/$sessionId/send")

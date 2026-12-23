@@ -201,11 +201,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _analysisModels = MutableStateFlow<List<String>>(emptyList())
     val analysisModels = _analysisModels.asStateFlow()
 
+    private val _chatModels = MutableStateFlow<List<String>>(emptyList())
+    val chatModels = _chatModels.asStateFlow()
+
     private val _isFetchingOcrModels = MutableStateFlow(false)
     val isFetchingOcrModels = _isFetchingOcrModels.asStateFlow()
 
     private val _isFetchingAnalysisModels = MutableStateFlow(false)
     val isFetchingAnalysisModels = _isFetchingAnalysisModels.asStateFlow()
+
+    private val _isFetchingChatModels = MutableStateFlow(false)
+    val isFetchingChatModels = _isFetchingChatModels.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -912,6 +918,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (cfg.analysisHasKey && cfg.analysisBaseUrl.isNotBlank()) {
                         fetchModelsForChannel("analysis", cfg.analysisBaseUrl, "__SAVED__", silent = true)
                     }
+                    if (cfg.chatHasKey && cfg.chatBaseUrl.isNotBlank()) {
+                        fetchModelsForChannel("chat", cfg.chatBaseUrl, "__SAVED__", silent = true)
+                    }
                 }
         }
     }
@@ -923,10 +932,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         silent: Boolean = false,
     ) {
         viewModelScope.launch {
-            if (channel == "ocr") _isFetchingOcrModels.value = true else _isFetchingAnalysisModels.value = true
+            when (channel) {
+                "ocr" -> _isFetchingOcrModels.value = true
+                "chat" -> _isFetchingChatModels.value = true
+                else -> _isFetchingAnalysisModels.value = true
+            }
             try {
                 val list = repo.api.fetchAdminModels(settings.value, channel, baseUrl, apiKey)
-                if (channel == "ocr") _ocrModels.value = list else _analysisModels.value = list
+                when (channel) {
+                    "ocr" -> _ocrModels.value = list
+                    "chat" -> _chatModels.value = list
+                    else -> _analysisModels.value = list
+                }
                 if (!silent) {
                     _toastMessage.value = "已拉取 ${list.size} 个可用模型"
                 }
@@ -935,7 +952,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _toastMessage.value = "拉取模型失败：${e.message?.take(64)}"
                 }
             } finally {
-                if (channel == "ocr") _isFetchingOcrModels.value = false else _isFetchingAnalysisModels.value = false
+                when (channel) {
+                    "ocr" -> _isFetchingOcrModels.value = false
+                    "chat" -> _isFetchingChatModels.value = false
+                    else -> _isFetchingAnalysisModels.value = false
+                }
             }
         }
     }
@@ -949,6 +970,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         analysisApiKey: String,
         analysisModel: String,
         analysisThinkingLevel: String,
+        chatBaseUrl: String,
+        chatApiKey: String,
+        chatModels: List<com.yancuoce.app.network.AdminChatModelEntry>,
     ) {
         viewModelScope.launch {
             _isAdminSaving.value = true
@@ -963,9 +987,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     analysisApiKey = analysisApiKey,
                     analysisModel = analysisModel,
                     analysisThinkingLevel = analysisThinkingLevel,
+                    chatBaseUrl = chatBaseUrl,
+                    chatApiKey = chatApiKey,
+                    chatModels = chatModels,
                 )
                 _adminLlmConfig.value = updated
-                _toastMessage.value = "管理员双模型与思考强度已热更新，全员立即生效"
+                _toastMessage.value = "管理员三通道模型与思考强度已热更新，全员立即生效"
             } catch (e: Exception) {
                 _toastMessage.value = "更新云端模型失败：${e.message}"
             } finally {
