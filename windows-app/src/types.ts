@@ -186,12 +186,21 @@ export interface OcrExtractionResult {
 export interface AdminChatModelEntry {
   model: string;
   label: string;
+  description: string;
   thinking_level: string;
 }
 
 export interface ChatModelOption {
   model: string;
   label: string;
+  description: string;
+  thinking_level: string;
+  source_channel: 'chat' | 'ocr' | 'analysis';
+}
+
+export interface ChatSource {
+  title: string;
+  url: string;
 }
 
 export interface AdminDualLlmConfig {
@@ -200,6 +209,8 @@ export interface AdminDualLlmConfig {
   ocr_has_key: boolean;
   ocr_model: string;
   ocr_thinking_level: string;
+  ocr_include_in_chat: boolean;
+  ocr_model_description: string;
   analysis_base_url: string;
   analysis_api_key_masked: string;
   analysis_has_key: boolean;
@@ -209,6 +220,8 @@ export interface AdminDualLlmConfig {
   chat_api_key_masked: string;
   chat_has_key: boolean;
   chat_models: AdminChatModelEntry[];
+  tavily_api_key_masked: string;
+  tavily_has_key: boolean;
 }
 
 export interface DiagnosisResult {
@@ -260,6 +273,7 @@ export interface ChatMessage {
   html_artifact?: string | null;
   persona_name?: string;
   model_used?: string;
+  sources?: ChatSource[];
   created_at?: string | null;
 }
 

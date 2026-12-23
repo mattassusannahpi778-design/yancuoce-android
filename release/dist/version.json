@@ -1,14 +1,14 @@
 {
-    "versionCode":  13,
-    "versionName":  "1.0.12",
+    "versionCode":  14,
+    "versionName":  "1.0.13",
     "releaseDate":  "2026-12-23",
     "mandatory":  false,
     "changelog":  [
-                      "AI问答精简为常规模式（零提示词原生回答）与简介重点模式（内置answer-me-with-html结构化去废话规范）",
-                      "新增管理员第三通道（AI问答多模型池 + 逐模型绑定思考强度）与问答页顶部模型选择器",
-                      "重构年度学习报告签发台为单按钮签发当年报告，后端严格隔离当年数据不混读往年记录"
+                      "问答模型下拉列表与顶栏胶囊新增思考强度只读展示与括号能力介绍",
+                      "支持允许通道一模型加入问答列表并独立路由，管理员可随时自定义每个模型的能力简介",
+                      "全端接入 Tavily 实时联网搜索（管理员服务端配置 Key，全模型通用，回答附带可点击参考来源）"
                   ],
-    "sha256":  "a687ed8fabe37a2e6e12cd7b23909da14bfb75062d728c4347ab8af505701463",
+    "sha256":  "18f0f843fec581a99b59ffc78dd9f65bbdf4bf8b1d154b293a94e838032753d0",
     "fileSizeBytes":  13393176,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

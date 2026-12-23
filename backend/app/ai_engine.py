@@ -19,16 +19,19 @@ from .config import settings
 @dataclass
 class DualLlmConfig:
     """
-    Three completely independent cloud model API channels (Admin-managed):
-      1) OCR Channel: Photo -> LaTeX formula + diagram bounding box extraction
+    Three completely independent cloud model API channels + Tavily Web Search (Admin-managed):
+      1) OCR Channel: Photo -> LaTeX formula + diagram bounding box extraction (optionally exposed in Q&A too!)
       2) Analysis Channel: 3-level taxonomy classification, recurrence clustering, diagnosis & annual reports
-      3) Chat Channel: Multi-model Q&A pool where Admin assigns per-model thinking_level
+      3) Chat Channel: Multi-model Q&A pool where Admin assigns per-model thinking_level & capability description
+      4) Web Search: Tavily API key (server-side only) enabling real-time web grounding for ALL Q&A models
     """
 
     ocr_base_url: str = ""
     ocr_api_key: str = ""
     ocr_model: str = ""
     ocr_thinking_level: str = "low"  # default | minimal | low | medium | high
+    ocr_include_in_chat: bool = True
+    ocr_model_description: str = ""
 
     analysis_base_url: str = ""
     analysis_api_key: str = ""
@@ -38,6 +41,8 @@ class DualLlmConfig:
     chat_base_url: str = ""
     chat_api_key: str = ""
     chat_models: list[dict[str, str]] = field(default_factory=list)
+
+    tavily_api_key: str = ""
 
     def effective_ocr(self) -> tuple[str, str, str, str]:
         base = (self.ocr_base_url or settings.llm_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip().rstrip("/")
@@ -67,31 +72,87 @@ class DualLlmConfig:
             if lvl not in {"default", "minimal", "low", "medium", "high"}:
                 lvl = "default"
             label = str(item.get("label") or "").strip() or m
-            out.append({"model": m, "label": label, "thinking_level": lvl})
+            desc = str(item.get("description") or "").strip()[:120]
+            out.append({
+                "model": m,
+                "label": label,
+                "description": desc,
+                "thinking_level": lvl,
+                "source_channel": "chat",
+            })
         return out
 
-    def effective_chat(self, selected_model: str | None = None) -> tuple[str, str, str, str]:
+    def list_public_chat_models(self) -> list[dict[str, str]]:
         """
-        Resolve Channel 3 Q&A endpoint, key, model, and Admin-mapped thinking_level.
-        Users can only choose among Admin-enabled Channel 3 models; thinking_level is
-        strictly mapped from Admin's per-model configuration.
-        Falls back to Channel 2 only if Channel 3 is completely unconfigured.
+        Return the complete Q&A model roster visible to users:
+          - Channel 3 enabled models (each with Admin's description + thinking_level)
+          - Plus Channel 1 (OCR) model when `ocr_include_in_chat` is True and Channel 1 has a model configured
         """
+        roster = self.normalized_chat_models()
+        if self.ocr_include_in_chat:
+            _, ocr_key, ocr_model, ocr_level = self.effective_ocr()
+            if ocr_model and (ocr_key or self.ocr_model.strip()):
+                # Avoid duplicate model ID only if same channel; allow Channel 1 explicitly even if distinct provider
+                if not any(x["model"] == ocr_model and x["source_channel"] == "ocr" for x in roster):
+                    roster.append({
+                        "model": ocr_model,
+                        "label": ocr_model,
+                        "description": (self.ocr_model_description or "").strip()[:120],
+                        "thinking_level": ocr_level if ocr_level in {"default", "minimal", "low", "medium", "high"} else "default",
+                        "source_channel": "ocr",
+                    })
+        return roster
+
+    def effective_chat(
+        self,
+        selected_model: str | None = None,
+        source_channel: str | None = None,
+    ) -> tuple[str, str, str, str]:
+        """
+        Resolve Q&A endpoint, key, model, and Admin-mapped thinking_level:
+          - Supports selecting Channel 1 (OCR) model when `ocr_include_in_chat` is enabled
+          - Supports selecting any Admin-enabled Channel 3 model with its bound thinking_level
+          - Falls back to Channel 2 only if neither Channel 3 nor Channel 1 Q&A models are configured
+        """
+        req_m = (selected_model or "").strip()
+        req_ch = (source_channel or "").strip().lower()
+
+        # 1. Explicit Channel 1 selection (or matching Channel 1 model when not in Channel 3)
+        if self.ocr_include_in_chat:
+            ocr_base, ocr_key, ocr_model, ocr_level = self.effective_ocr()
+            if req_ch == "ocr" and (not req_m or req_m.lower() == ocr_model.lower()):
+                return ocr_base, ocr_key, ocr_model, ocr_level
+
+        # 2. Channel 3 multi-model lookup
         models = self.normalized_chat_models()
         c_base = (self.chat_base_url or "").strip().rstrip("/")
         c_key = (self.chat_api_key or "").strip()
-        if c_base or c_key or models:
+        if models:
+            matched = next((x for x in models if x["model"] == req_m), None)
+            if matched is None and req_m:
+                matched = next((x for x in models if x["model"].lower() == req_m.lower()), None)
+            if matched is not None:
+                ana_base, ana_key, _, _ = self.effective_analysis()
+                return c_base or ana_base, c_key or ana_key, matched["model"], matched["thinking_level"]
+
+        # 3. If requested model matches Channel 1 model (even without source_channel hint)
+        if self.ocr_include_in_chat and req_m:
+            ocr_base, ocr_key, ocr_model, ocr_level = self.effective_ocr()
+            if req_m.lower() == ocr_model.lower():
+                return ocr_base, ocr_key, ocr_model, ocr_level
+
+        # 4. Default to first Channel 3 model if present, else Channel 1 if enabled, else Channel 2
+        if models:
+            ana_base, ana_key, _, _ = self.effective_analysis()
+            first = models[0]
+            return c_base or ana_base, c_key or ana_key, first["model"], first["thinking_level"]
+        if c_base or c_key:
             ana_base, ana_key, ana_model, ana_level = self.effective_analysis()
-            base = c_base or ana_base
-            key = c_key or ana_key
-            if models:
-                req_m = (selected_model or "").strip()
-                matched = next((x for x in models if x["model"] == req_m), None)
-                if matched is None and req_m:
-                    matched = next((x for x in models if x["model"].lower() == req_m.lower()), None)
-                chosen = matched or models[0]
-                return base, key, chosen["model"], chosen["thinking_level"]
-            return base, key, ana_model, ana_level
+            return c_base or ana_base, c_key or ana_key, ana_model, ana_level
+        if self.ocr_include_in_chat:
+            ocr_base, ocr_key, ocr_model, ocr_level = self.effective_ocr()
+            if ocr_key:
+                return ocr_base, ocr_key, ocr_model, ocr_level
         return self.effective_analysis()
 
 
@@ -937,6 +998,47 @@ def extract_html_artifact(text: str) -> str | None:
     return None
 
 
+async def tavily_web_search(
+    query: str,
+    api_key: str,
+    max_results: int = 5,
+) -> list[dict[str, str]]:
+    """
+    Execute real-time web search via Tavily Search API (`POST https://api.tavily.com/search`).
+    Works universally for ALL models (DeepSeek, Gemini, Sage, custom proxies).
+    """
+    clean_q = (query or "").strip()
+    clean_key = (api_key or "").strip()
+    if not clean_q or not clean_key:
+        return []
+    payload = {
+        "api_key": clean_key,
+        "query": clean_q[:380],
+        "search_depth": "basic",
+        "max_results": max(1, min(8, int(max_results))),
+        "include_answer": False,
+        "include_raw_content": False,
+    }
+    async with httpx.AsyncClient(timeout=18.0) as client:
+        resp = await client.post("https://api.tavily.com/search", json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        out: list[dict[str, str]] = []
+        for item in data.get("results") or []:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            url = str(item.get("url") or "").strip()
+            content = str(item.get("content") or "").strip()
+            if url and (title or content):
+                out.append({
+                    "title": title or url,
+                    "url": url,
+                    "snippet": content[:420],
+                })
+        return out
+
+
 async def chat_with_persona(
     *,
     system_prompt: str,
@@ -947,17 +1049,34 @@ async def chat_with_persona(
     override: DualLlmConfig,
     preferred_channel: str = "chat",
     selected_model: str | None = None,
+    source_channel: str | None = None,
+    enable_web_search: bool = False,
     temperature: float = 0.45,
 ) -> dict[str, Any]:
     """
-    Multi-turn Q&A engine backed by Admin-managed Channel 3 (with per-model thinking_level mapping):
+    Multi-turn Q&A engine backed by Admin-managed Channel 3 + optional Channel 1 (with per-model thinking_level mapping):
       - When `system_prompt` is empty (常规模式), ZERO system prompt is injected — the model answers purely on its own.
       - When `system_prompt` is provided (简介重点模式), ONLY that exact preset prompt is sent.
+      - When `enable_web_search` is True and Tavily API key is configured, performs real-time web retrieval
+        and injects numbered verifiable snippets so ANY model can answer with live citations.
     """
-    if preferred_channel == "ocr":
+    if source_channel in {"ocr", "chat"}:
+        base_url, api_key, model, thinking_level = override.effective_chat(selected_model, source_channel=source_channel)
+    elif preferred_channel == "ocr":
         base_url, api_key, model, thinking_level = override.effective_ocr()
     else:
         base_url, api_key, model, thinking_level = override.effective_chat(selected_model)
+
+    web_sources: list[dict[str, str]] = []
+    web_search_note = ""
+    if enable_web_search and user_text.strip():
+        if override.tavily_api_key.strip():
+            try:
+                web_sources = await tavily_web_search(user_text.strip(), override.tavily_api_key, max_results=5)
+            except Exception as exc:
+                web_search_note = f"（联网检索暂时不可用：{str(exc)[:80]}，以下基于模型自身知识作答）"
+        else:
+            web_search_note = "（管理员尚未在设置页配置 Tavily API Key，本次未执行联网检索）"
 
     messages: list[dict[str, Any]] = []
     clean_sys = (system_prompt or "").strip()
@@ -971,19 +1090,34 @@ async def chat_with_persona(
         if c:
             messages.append({"role": "assistant" if r == "assistant" else "user", "content": c})
 
+    effective_user_text = user_text.strip()
+    if web_sources:
+        from datetime import datetime, timedelta, timezone as _tz
+
+        today_str = datetime.now(_tz(timedelta(hours=8))).strftime("%Y-%m-%d")
+        refs_lines = []
+        for idx, src in enumerate(web_sources, start=1):
+            refs_lines.append(f"[{idx}] {src['title']} ({src['url']})\n{src['snippet']}")
+        effective_user_text = (
+            f"【实时联网检索结果 · {today_str}】\n"
+            + "\n\n".join(refs_lines)
+            + "\n\n请优先结合以上最新联网资料准确回答下方问题，并在关键事实处用 [1]、[2] 标注参考来源：\n"
+            + effective_user_text
+        )
+
     if image_base64:
         clean_b64 = image_base64.split(",", 1)[1] if "," in image_base64 else image_base64
         messages.append(
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": user_text.strip() or "请看图回答。"},
+                    {"type": "text", "text": effective_user_text or "请看图回答。"},
                     {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{clean_b64}"}},
                 ],
             }
         )
     else:
-        messages.append({"role": "user", "content": user_text.strip()})
+        messages.append({"role": "user", "content": effective_user_text})
 
     try:
         reply_text = await _call_direct_llm(
@@ -995,12 +1129,16 @@ async def chat_with_persona(
             temperature=temperature,
             json_mode=False,
         )
+        final_content = reply_text.strip()
+        if web_search_note:
+            final_content = f"{web_search_note}\n\n{final_content}"
         html_artifact = extract_html_artifact(reply_text) if render_mode == "interactive_html" else None
         return {
-            "content": reply_text.strip(),
+            "content": final_content,
             "html_artifact": html_artifact,
             "model_used": model,
             "thinking_level_used": thinking_level,
+            "sources": [{"title": s["title"], "url": s["url"]} for s in web_sources],
             "used_live_llm": True,
         }
     except Exception as exc:
@@ -1008,10 +1146,11 @@ async def chat_with_persona(
         return {
             "content": (
                 f"云端大模型调用暂不可达（`{err_msg}`）。\n\n"
-                "请管理员在「设置 → 云端三通道模型配置」中检查通道三（AI 问答通道）的 Base URL、API Key 与已启用模型。"
+                "请管理员在「设置 → 云端三通道模型配置」中检查对应通道的 Base URL、API Key 与模型配置。"
             ),
             "html_artifact": None,
             "model_used": model or "offline",
             "thinking_level_used": thinking_level,
+            "sources": [],
             "used_live_llm": False,
         }

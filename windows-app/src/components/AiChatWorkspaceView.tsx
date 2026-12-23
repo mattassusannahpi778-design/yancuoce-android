@@ -5,7 +5,9 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
+  Globe,
   ImagePlus,
   ListChecks,
   Maximize2,
@@ -42,6 +44,31 @@ interface AiChatWorkspaceViewProps {
   authToken: string;
   user: UserProfile;
   onToast: (msg: string) => void;
+}
+
+function formatThinkingLabel(level?: string): string {
+  switch ((level || 'default').toLowerCase()) {
+    case 'minimal':
+      return '思考:极低';
+    case 'low':
+      return '思考:低';
+    case 'medium':
+      return '思考:中';
+    case 'high':
+      return '思考:高';
+    default:
+      return '思考:默认';
+  }
+}
+
+function modelKeyOf(opt: ChatModelOption): string {
+  return `${opt.source_channel || 'chat'}::${opt.model}`;
+}
+
+function formatModelOptionText(opt: ChatModelOption): string {
+  const base = opt.description?.trim() ? `${opt.label}（${opt.description.trim()}）` : opt.label;
+  const chTag = opt.source_channel === 'ocr' ? ' [通道一]' : '';
+  return `${base}${chTag} · ${formatThinkingLabel(opt.thinking_level)}`;
 }
 
 const DEFAULT_TWO_MODES: AiPersona[] = [
@@ -208,7 +235,9 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   const [activeModeId, setActiveModeId] = useState<string>(DEFAULT_TWO_MODES[0].id);
 
   const [chatModels, setChatModels] = useState<ChatModelOption[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [selectedModelKey, setSelectedModelKey] = useState<string>('');
+  const [webSearchReady, setWebSearchReady] = useState(false);
+  const [enableWebSearch, setEnableWebSearch] = useState(false);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -239,6 +268,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
           models: [],
           default_model: '',
           channel_configured: false,
+          web_search_enabled: false,
         })),
       ]);
 
@@ -248,10 +278,12 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
         setActiveModeId((prev) => (twoModes.some((x) => x.id === prev) ? prev : twoModes[0].id));
       }
       setSessions(sList);
-      setChatModels(mRes.models || []);
-      setSelectedModel((prev) => {
-        if (prev && (mRes.models || []).some((x) => x.model === prev)) return prev;
-        return mRes.default_model || mRes.models?.[0]?.model || '';
+      const list = mRes.models || [];
+      setChatModels(list);
+      setWebSearchReady(Boolean(mRes.web_search_enabled));
+      setSelectedModelKey((prev) => {
+        if (prev && list.some((x) => modelKeyOf(x) === prev)) return prev;
+        return list[0] ? modelKeyOf(list[0]) : '';
       });
     } catch {
       // Keep clean default 2-mode UI if server is still restarting
@@ -285,6 +317,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   }, [messages.length, sending]);
 
   const currentMode = modes.find((m) => m.id === activeModeId) || modes[0];
+  const currentModelOpt = chatModels.find((m) => modelKeyOf(m) === selectedModelKey) || chatModels[0] || null;
 
   const filteredSessions = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -370,7 +403,9 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
         content: text,
         image_base64: imgToSend,
         persona_id: currentMode.id,
-        model_name: selectedModel || null,
+        model_name: currentModelOpt?.model || null,
+        source_channel: currentModelOpt?.source_channel || null,
+        enable_web_search: enableWebSearch,
       });
 
       setMessages((prev) => [
@@ -692,29 +727,29 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
               })}
             </div>
 
-            {/* Channel 3 Multi-Model Dropdown Selector */}
+            {/* Multi-Model Dropdown Selector (Channel 3 + optional Channel 1, with capability & thinking strength) */}
             <select
               className="select"
               style={{
                 width: 'auto',
-                minWidth: 170,
-                maxWidth: 280,
-                padding: '5px 12px',
+                minWidth: 210,
+                maxWidth: 460,
+                padding: '5px 30px 5px 13px',
                 fontSize: 12.5,
                 borderRadius: 999,
               }}
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
+              value={selectedModelKey}
+              onChange={(e) => setSelectedModelKey(e.target.value)}
               aria-label="选择问答模型"
             >
               {chatModels.length > 0 ? (
                 chatModels.map((opt) => (
-                  <option key={opt.model} value={opt.model}>
-                    {opt.label}
+                  <option key={modelKeyOf(opt)} value={modelKeyOf(opt)}>
+                    {formatModelOptionText(opt)}
                   </option>
                 ))
               ) : (
-                <option value="">默认模型（待管理员配置通道三）</option>
+                <option value="">默认模型（待管理员配置通道）</option>
               )}
             </select>
           </div>
@@ -768,6 +803,15 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
               onPaste={handlePaste}
               onSend={handleSend}
               sending={sending}
+              webSearchReady={webSearchReady}
+              enableWebSearch={enableWebSearch}
+              onToggleWebSearch={() => {
+                if (!webSearchReady && !enableWebSearch) {
+                  onToast('请管理员先在「设置 → 联网搜索增强（Tavily）」中填入 API Key');
+                  return;
+                }
+                setEnableWebSearch((v) => !v);
+              }}
             />
           </div>
         ) : (
@@ -831,6 +875,29 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                               style={{ padding: '18px 22px', background: 'var(--paper-elevated)' }}
                             >
                               {msg.content && <MathBlock content={msg.content} fontSizePx={15} />}
+                              {msg.sources && msg.sources.length > 0 && (
+                                <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
+                                  <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                                    联网参考来源
+                                  </div>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                    {msg.sources.map((src, idx) => (
+                                      <button
+                                        key={`${src.url}-${idx}`}
+                                        type="button"
+                                        className="btn btn-sm"
+                                        style={{ fontSize: 11.5, maxWidth: 320, color: 'var(--cobalt)' }}
+                                        onClick={() => window.desktopAPI?.openExternal(src.url) || window.open(src.url, '_blank')}
+                                      >
+                                        <ExternalLink size={11.5} />
+                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                          [{idx + 1}] {src.title}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               {artifact && (
                                 <HtmlArtifactCard
                                   html={artifact}
@@ -848,7 +915,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                 {sending && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--cobalt)', fontSize: 13.5, padding: '6px 4px' }}>
                     <Sparkles size={16} className="spin" />
-                    <span>正在等待模型回答…</span>
+                    <span>{enableWebSearch ? '正在联网检索并等待模型回答…' : '正在等待模型回答…'}</span>
                   </div>
                 )}
                 <div ref={messagesEndRef} />
@@ -865,6 +932,15 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                 onPaste={handlePaste}
                 onSend={handleSend}
                 sending={sending}
+                webSearchReady={webSearchReady}
+                enableWebSearch={enableWebSearch}
+                onToggleWebSearch={() => {
+                  if (!webSearchReady && !enableWebSearch) {
+                    onToast('请管理员先在「设置 → 联网搜索增强（Tavily）」中填入 API Key');
+                    return;
+                  }
+                  setEnableWebSearch((v) => !v);
+                }}
               />
             </div>
           </>
@@ -935,6 +1011,9 @@ interface ComposerPillProps {
   onPaste: (e: React.ClipboardEvent) => void;
   onSend: () => void;
   sending: boolean;
+  webSearchReady: boolean;
+  enableWebSearch: boolean;
+  onToggleWebSearch: () => void;
 }
 
 const ComposerPill: React.FC<ComposerPillProps> = ({
@@ -946,6 +1025,9 @@ const ComposerPill: React.FC<ComposerPillProps> = ({
   onPaste,
   onSend,
   sending,
+  webSearchReady,
+  enableWebSearch,
+  onToggleWebSearch,
 }) => {
   return (
     <div
@@ -1020,15 +1102,28 @@ const ComposerPill: React.FC<ComposerPillProps> = ({
       />
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={onAttachImage}
-          title="上传图片或直接 Ctrl+V 粘贴截图"
-        >
-          <ImagePlus size={16} />
-          添加图片
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onAttachImage}
+            title="上传图片或直接 Ctrl+V 粘贴截图"
+          >
+            <ImagePlus size={16} />
+            添加图片
+          </button>
+
+          <button
+            type="button"
+            className={`btn btn-sm ${enableWebSearch ? 'btn-primary' : ''}`}
+            style={{ borderRadius: 999 }}
+            onClick={onToggleWebSearch}
+            title={webSearchReady ? '开启后调用 Tavily 实时联网检索并附带引用来源' : '需管理员先在设置页配置 Tavily API Key'}
+          >
+            <Globe size={14} />
+            {enableWebSearch ? '联网搜索 · 已开启' : '联网搜索'}
+          </button>
+        </div>
 
         <button
           type="button"

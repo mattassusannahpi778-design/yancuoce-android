@@ -1,6 +1,8 @@
 package com.yancuoce.app.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +100,19 @@ private val DEFAULT_TWO_MODES = listOf(
     ),
 )
 
+private fun formatThinkingBadge(level: String): String = when (level.trim().lowercase()) {
+    "minimal" -> "思考:极低"
+    "low" -> "思考:低"
+    "medium" -> "思考:中"
+    "high" -> "思考:高"
+    else -> "思考:默认"
+}
+
+private fun formatModelDisplayName(opt: CloudChatModelOption): String {
+    val desc = opt.description.trim()
+    return if (desc.isNotBlank()) "${opt.label}（$desc）" else opt.label
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiChatScreen(
@@ -103,13 +120,17 @@ fun AiChatScreen(
     api: CloudApiClient,
 ) {
     val palette = LocalEditorialColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var personas by remember { mutableStateOf(DEFAULT_TWO_MODES) }
     var activePersonaId by remember { mutableStateOf(DEFAULT_TWO_MODES.first().id) }
     var availableModels by remember { mutableStateOf<List<CloudChatModelOption>>(emptyList()) }
-    var selectedModel by remember { mutableStateOf<String?>(null) }
+    var selectedModelOption by remember { mutableStateOf<CloudChatModelOption?>(null) }
     var modelDropdownExpanded by remember { mutableStateOf(false) }
+
+    var webSearchServerReady by remember { mutableStateOf(false) }
+    var enableWebSearch by remember { mutableStateOf(false) }
 
     var sessions by remember { mutableStateOf<List<CloudChatSession>>(emptyList()) }
     var activeSessionId by remember { mutableStateOf<String?>(null) }
@@ -138,10 +159,14 @@ fun AiChatScreen(
                 }
             }
         }
-        runCatching { api.fetchChatModels(settings) }.onSuccess { list ->
-            availableModels = list
-            if (selectedModel == null || list.none { it.model == selectedModel }) {
-                selectedModel = list.firstOrNull()?.model
+        runCatching { api.fetchChatModels(settings) }.onSuccess { res ->
+            availableModels = res.models
+            webSearchServerReady = res.webSearchEnabled
+            val cur = selectedModelOption
+            if (cur == null || res.models.none { it.model == cur.model && it.sourceChannel == cur.sourceChannel }) {
+                selectedModelOption = res.models.firstOrNull()
+            } else {
+                selectedModelOption = res.models.firstOrNull { it.model == cur.model && it.sourceChannel == cur.sourceChannel }
             }
         }
         runCatching { api.fetchChatSessions(settings) }.onSuccess { sessions = it }
@@ -158,9 +183,7 @@ fun AiChatScreen(
     }
 
     val currentPersona = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
-    val currentModelLabel = availableModels.firstOrNull { it.model == selectedModel }?.label
-        ?: selectedModel
-        ?: "默认模型"
+    val currentOpt = selectedModelOption ?: availableModels.firstOrNull()
 
     fun sendPrompt(raw: String) {
         val text = raw.trim()
@@ -193,7 +216,9 @@ fun AiChatScreen(
                     sessionId = sid,
                     content = text,
                     personaId = currentPersona.id,
-                    modelName = selectedModel,
+                    modelName = currentOpt?.model,
+                    sourceChannel = currentOpt?.sourceChannel,
+                    enableWebSearch = enableWebSearch,
                 )
                 messages = messages.filterNot { it.id == tempMsg.id } + pair.first + pair.second
                 sessions = listOf(updatedSession) + sessions.filterNot { it.id == updatedSession.id }
@@ -210,7 +235,7 @@ fun AiChatScreen(
             .fillMaxSize()
             .background(palette.paperCanvas),
     ) {
-        // Top Action Bar: History + Model Selector (Blue Area) + New Chat
+        // Top Action Bar: History + Model Selector (with Capability + Thinking Strength) + New Chat
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,7 +250,7 @@ fun AiChatScreen(
                 Icon(Icons.Outlined.History, contentDescription = "历史对话", tint = palette.inkPrimary)
             }
 
-            // Blue-zone Model Selector Pill (maps to Admin's Channel 3 models & thinking levels)
+            // Blue-zone Model Selector Pill (Channel 3 + optional Channel 1, showing thinking strength & capability)
             Box(modifier = Modifier.weight(1f)) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -240,18 +265,32 @@ fun AiChatScreen(
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Text(
-                            text = currentModelLabel,
+                            text = currentOpt?.let { formatModelDisplayName(it) } ?: "默认模型",
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.inkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (currentOpt != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.prussianCobaltSoft,
+                            ) {
+                                Text(
+                                    text = formatThinkingBadge(currentOpt.thinkingLevel),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = palette.prussianCobalt,
+                                )
+                            }
+                        }
                         if (availableModels.size > 1) {
                             Icon(
                                 Icons.Outlined.KeyboardArrowDown,
@@ -268,10 +307,10 @@ fun AiChatScreen(
                     onDismissRequest = { modelDropdownExpanded = false },
                     modifier = Modifier
                         .background(palette.paperElevated)
-                        .heightIn(max = 280.dp),
+                        .heightIn(max = 340.dp),
                 ) {
                     availableModels.forEach { opt ->
-                        val isCurrent = opt.model == selectedModel
+                        val isCurrent = currentOpt != null && opt.model == currentOpt.model && opt.sourceChannel == currentOpt.sourceChannel
                         DropdownMenuItem(
                             text = {
                                 Row(
@@ -279,12 +318,46 @@ fun AiChatScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = opt.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isCurrent) palette.prussianCobalt else palette.inkPrimary,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = formatModelDisplayName(opt),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isCurrent) palette.prussianCobalt else palette.inkPrimary,
+                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = palette.paperRecessed,
+                                            ) {
+                                                Text(
+                                                    text = formatThinkingBadge(opt.thinkingLevel),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.inkSecondary,
+                                                )
+                                            }
+                                            if (opt.sourceChannel == "ocr") {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = palette.jadeSoft,
+                                                ) {
+                                                    Text(
+                                                        text = "通道一",
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = palette.jadeMastery,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (isCurrent) {
                                         Spacer(Modifier.width(10.dp))
                                         Icon(
@@ -297,7 +370,7 @@ fun AiChatScreen(
                                 }
                             },
                             onClick = {
-                                selectedModel = opt.model
+                                selectedModelOption = opt
                                 modelDropdownExpanded = false
                             },
                         )
@@ -457,6 +530,41 @@ fun AiChatScreen(
                                 if (cleanedProse.isNotBlank()) {
                                     LatexMathView(content = cleanedProse, fontSizePx = 14)
                                 }
+                                if (msg.sources.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "联网参考来源",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.inkMuted,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        msg.sources.forEachIndexed { idx, src ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = palette.paperCanvas,
+                                                border = BorderStroke(1.dp, palette.hairline),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.url)))
+                                                        }
+                                                    },
+                                            ) {
+                                                Text(
+                                                    text = "[${idx + 1}] ${src.title}",
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.prussianCobalt,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 if (!msg.htmlArtifact.isNullOrBlank()) {
                                     Spacer(Modifier.height(10.dp))
                                     Row(
@@ -495,7 +603,11 @@ fun AiChatScreen(
                             modifier = Modifier.padding(8.dp),
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text("正在等待模型回答…", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                            Text(
+                                text = if (enableWebSearch) "正在联网检索并生成回答…" else "正在等待模型回答…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkSecondary,
+                            )
                         }
                     }
                 }
@@ -511,31 +623,78 @@ fun AiChatScreen(
             )
         }
 
-        // Bottom Composer
-        Row(
+        // Bottom Composer with Tavily Web Search Toggle
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("输入你的问题…", fontSize = 13.sp) },
-                maxLines = 3,
-                shape = RoundedCornerShape(22.dp),
-            )
-            IconButton(
-                onClick = { sendPrompt(inputText) },
-                enabled = !isSending && inputText.isNotBlank(),
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(palette.prussianCobalt),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送", tint = Color.White)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (enableWebSearch) palette.prussianCobaltSoft else palette.paperElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (enableWebSearch) palette.prussianCobalt else palette.hairline,
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            if (!webSearchServerReady && !enableWebSearch) {
+                                errorMsg = "管理员尚未在设置页填入 Tavily API Key，配置后即可开启实时联网搜索。"
+                            } else {
+                                errorMsg = null
+                                enableWebSearch = !enableWebSearch
+                            }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Language,
+                            contentDescription = "联网搜索",
+                            tint = if (enableWebSearch) palette.prussianCobalt else palette.inkSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (enableWebSearch) "联网搜索 · 已开启" else "联网搜索",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (enableWebSearch) palette.prussianCobalt else palette.inkSecondary,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text(if (enableWebSearch) "联网提问…" else "输入你的问题…", fontSize = 13.sp) },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(22.dp),
+                )
+                IconButton(
+                    onClick = { sendPrompt(inputText) },
+                    enabled = !isSending && inputText.isNotBlank(),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(palette.prussianCobalt),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送", tint = Color.White)
+                }
             }
         }
     }

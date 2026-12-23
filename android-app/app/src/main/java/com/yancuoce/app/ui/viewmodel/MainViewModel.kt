@@ -966,6 +966,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ocrApiKey: String,
         ocrModel: String,
         ocrThinkingLevel: String,
+        ocrIncludeInChat: Boolean,
+        ocrModelDescription: String,
         analysisBaseUrl: String,
         analysisApiKey: String,
         analysisModel: String,
@@ -973,6 +975,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         chatBaseUrl: String,
         chatApiKey: String,
         chatModels: List<com.yancuoce.app.network.AdminChatModelEntry>,
+        tavilyApiKey: String,
     ) {
         viewModelScope.launch {
             _isAdminSaving.value = true
@@ -983,6 +986,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ocrApiKey = ocrApiKey,
                     ocrModel = ocrModel,
                     ocrThinkingLevel = ocrThinkingLevel,
+                    ocrIncludeInChat = ocrIncludeInChat,
+                    ocrModelDescription = ocrModelDescription,
                     analysisBaseUrl = analysisBaseUrl,
                     analysisApiKey = analysisApiKey,
                     analysisModel = analysisModel,
@@ -990,9 +995,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     chatBaseUrl = chatBaseUrl,
                     chatApiKey = chatApiKey,
                     chatModels = chatModels,
+                    tavilyApiKey = tavilyApiKey,
                 )
                 _adminLlmConfig.value = updated
-                _toastMessage.value = "管理员三通道模型与思考强度已热更新，全员立即生效"
+                _toastMessage.value = "管理员三通道模型、简介与联网搜索配置已热更新"
             } catch (e: Exception) {
                 _toastMessage.value = "更新云端模型失败：${e.message}"
             } finally {

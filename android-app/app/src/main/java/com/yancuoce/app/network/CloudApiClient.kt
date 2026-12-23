@@ -46,12 +46,26 @@ data class AuthResponse(
 data class AdminChatModelEntry(
     val model: String,
     val label: String = model,
+    val description: String = "",
     val thinkingLevel: String = "default",
 )
 
 data class CloudChatModelOption(
     val model: String,
     val label: String = model,
+    val description: String = "",
+    val thinkingLevel: String = "default",
+    val sourceChannel: String = "chat",
+)
+
+data class CloudChatModelsResponse(
+    val models: List<CloudChatModelOption> = emptyList(),
+    val webSearchEnabled: Boolean = false,
+)
+
+data class CloudChatSource(
+    val title: String,
+    val url: String,
 )
 
 data class AdminDualLlmConfig(
@@ -60,6 +74,8 @@ data class AdminDualLlmConfig(
     val ocrHasKey: Boolean = false,
     val ocrModel: String = "qwen-vl-max",
     val ocrThinkingLevel: String = "low",
+    val ocrIncludeInChat: Boolean = true,
+    val ocrModelDescription: String = "",
     val analysisBaseUrl: String = "https://api.deepseek.com/v1",
     val analysisApiKeyMasked: String = "",
     val analysisHasKey: Boolean = false,
@@ -69,6 +85,8 @@ data class AdminDualLlmConfig(
     val chatApiKeyMasked: String = "",
     val chatHasKey: Boolean = false,
     val chatModels: List<AdminChatModelEntry> = emptyList(),
+    val tavilyApiKeyMasked: String = "",
+    val tavilyHasKey: Boolean = false,
 )
 
 data class OcrExtractionResult(
@@ -128,6 +146,7 @@ data class CloudChatMessage(
     val htmlArtifact: String? = null,
     val personaName: String = "",
     val modelUsed: String = "",
+    val sources: List<CloudChatSource> = emptyList(),
 )
 
 data class SyncedUserProfile(
@@ -262,6 +281,7 @@ class CloudApiClient {
             AdminChatModelEntry(
                 model = mName,
                 label = mObj["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: mName,
+                description = mObj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 thinkingLevel = mObj["thinking_level"]?.jsonPrimitive?.contentOrNull ?: "default",
             )
         }
@@ -271,6 +291,8 @@ class CloudApiClient {
             ocrHasKey = obj["ocr_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
             ocrModel = obj["ocr_model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             ocrThinkingLevel = obj["ocr_thinking_level"]?.jsonPrimitive?.contentOrNull ?: "low",
+            ocrIncludeInChat = obj["ocr_include_in_chat"]?.jsonPrimitive?.booleanOrNull ?: true,
+            ocrModelDescription = obj["ocr_model_description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             analysisBaseUrl = obj["analysis_base_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             analysisApiKeyMasked = obj["analysis_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             analysisHasKey = obj["analysis_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
@@ -280,6 +302,8 @@ class CloudApiClient {
             chatApiKeyMasked = obj["chat_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             chatHasKey = obj["chat_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
             chatModels = chatModelList,
+            tavilyApiKeyMasked = obj["tavily_api_key_masked"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            tavilyHasKey = obj["tavily_has_key"]?.jsonPrimitive?.booleanOrNull ?: false,
         )
     }
 
@@ -309,6 +333,8 @@ class CloudApiClient {
         ocrApiKey: String,
         ocrModel: String,
         ocrThinkingLevel: String,
+        ocrIncludeInChat: Boolean,
+        ocrModelDescription: String,
         analysisBaseUrl: String,
         analysisApiKey: String,
         analysisModel: String,
@@ -316,18 +342,22 @@ class CloudApiClient {
         chatBaseUrl: String,
         chatApiKey: String,
         chatModels: List<AdminChatModelEntry>,
+        tavilyApiKey: String,
     ): AdminDualLlmConfig = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("ocr_base_url", ocrBaseUrl)
             put("ocr_api_key", ocrApiKey)
             put("ocr_model", ocrModel)
             put("ocr_thinking_level", ocrThinkingLevel)
+            put("ocr_include_in_chat", ocrIncludeInChat)
+            put("ocr_model_description", ocrModelDescription)
             put("analysis_base_url", analysisBaseUrl)
             put("analysis_api_key", analysisApiKey)
             put("analysis_model", analysisModel)
             put("analysis_thinking_level", analysisThinkingLevel)
             put("chat_base_url", chatBaseUrl)
             put("chat_api_key", chatApiKey)
+            put("tavily_api_key", tavilyApiKey)
             put(
                 "chat_models",
                 buildJsonArray {
@@ -336,6 +366,7 @@ class CloudApiClient {
                             buildJsonObject {
                                 put("model", entry.model)
                                 put("label", entry.label.ifBlank { entry.model })
+                                put("description", entry.description)
                                 put("thinking_level", entry.thinkingLevel)
                             }
                         )
@@ -1046,7 +1077,7 @@ class CloudApiClient {
         return root["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
     }
 
-    suspend fun fetchChatModels(settings: UserSettings): List<CloudChatModelOption> =
+    suspend fun fetchChatModels(settings: UserSettings): CloudChatModelsResponse =
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/models")
@@ -1054,15 +1085,22 @@ class CloudApiClient {
                 .get()
                 .build()
             val root = json.parseToJsonElement(executeJson(req)).jsonObject
-            (root["models"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
+            val list = (root["models"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
                 val o = el.jsonObject
                 val m = o["model"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 if (m.isBlank()) return@mapNotNull null
                 CloudChatModelOption(
                     model = m,
                     label = o["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: m,
+                    description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    thinkingLevel = o["thinking_level"]?.jsonPrimitive?.contentOrNull ?: "default",
+                    sourceChannel = o["source_channel"]?.jsonPrimitive?.contentOrNull ?: "chat",
                 )
             }
+            CloudChatModelsResponse(
+                models = list,
+                webSearchEnabled = root["web_search_enabled"]?.jsonPrimitive?.booleanOrNull ?: false,
+            )
         }
 
     suspend fun fetchChatPersonas(settings: UserSettings): List<CloudAiPersona> =
@@ -1162,6 +1200,15 @@ class CloudApiClient {
                     htmlArtifact = o["html_artifact"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
                     personaName = o["persona_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     modelUsed = o["model_used"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    sources = (o["sources"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { sEl ->
+                        val so = sEl.jsonObject
+                        val url = so["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (url.isBlank()) null
+                        else CloudChatSource(
+                            title = so["title"]?.jsonPrimitive?.contentOrNull?.ifBlank { url } ?: url,
+                            url = url,
+                        )
+                    },
                 )
             }
         }
@@ -1172,11 +1219,15 @@ class CloudApiClient {
         content: String,
         personaId: String? = null,
         modelName: String? = null,
+        sourceChannel: String? = null,
+        enableWebSearch: Boolean = false,
     ): Pair<CloudChatSession, Pair<CloudChatMessage, CloudChatMessage>> = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("content", content)
             if (!personaId.isNullOrBlank()) put("persona_id", personaId)
             if (!modelName.isNullOrBlank()) put("model_name", modelName)
+            if (!sourceChannel.isNullOrBlank()) put("source_channel", sourceChannel)
+            put("enable_web_search", enableWebSearch)
         }.toString().toRequestBody(jsonMedia)
         val req = Request.Builder()
             .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/chat/sessions/$sessionId/send")
@@ -1202,6 +1253,15 @@ class CloudApiClient {
             htmlArtifact = o["html_artifact"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
             personaName = o["persona_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             modelUsed = o["model_used"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            sources = (o["sources"]?.jsonArray ?: JsonArray(emptyList())).mapNotNull { sEl ->
+                val so = sEl.jsonObject
+                val url = so["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (url.isBlank()) null
+                else CloudChatSource(
+                    title = so["title"]?.jsonPrimitive?.contentOrNull?.ifBlank { url } ?: url,
+                    url = url,
+                )
+            },
         )
         sess to (parseMsg(uObj) to parseMsg(aObj))
     }

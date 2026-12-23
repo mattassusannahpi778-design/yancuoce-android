@@ -129,6 +129,8 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
         ocr_api_key=data.get("ocr_api_key", ""),
         ocr_model=data.get("ocr_model", ""),
         ocr_thinking_level=data.get("ocr_thinking_level", "low"),
+        ocr_include_in_chat=bool(data.get("ocr_include_in_chat", True)),
+        ocr_model_description=data.get("ocr_model_description", ""),
         analysis_base_url=data.get("analysis_base_url", ""),
         analysis_api_key=data.get("analysis_api_key", ""),
         analysis_model=data.get("analysis_model", ""),
@@ -136,6 +138,7 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
         chat_base_url=data.get("chat_base_url", ""),
         chat_api_key=data.get("chat_api_key", ""),
         chat_models=raw_chat_models,
+        tavily_api_key=data.get("tavily_api_key", ""),
     )
 
 
@@ -353,6 +356,7 @@ class ImportExamMarkdownRequest(BaseModel):
 class ChatModelEntryRequest(BaseModel):
     model: str = Field(min_length=1, max_length=128)
     label: str = ""
+    description: str = ""
     thinking_level: str = "default"  # default | minimal | low | medium | high
 
 
@@ -361,6 +365,8 @@ class AdminDualLlmConfigRequest(BaseModel):
     ocr_api_key: str = ""
     ocr_model: str = ""
     ocr_thinking_level: str = "low"
+    ocr_include_in_chat: bool | None = None
+    ocr_model_description: str | None = None
     analysis_base_url: str = ""
     analysis_api_key: str = ""
     analysis_model: str = ""
@@ -368,6 +374,7 @@ class AdminDualLlmConfigRequest(BaseModel):
     chat_base_url: str | None = None
     chat_api_key: str | None = None
     chat_models: list[ChatModelEntryRequest] | None = None
+    tavily_api_key: str | None = None
 
 
 class AdminFetchModelsRequest(BaseModel):
@@ -624,12 +631,15 @@ async def get_admin_llm_config(
     chat_url = (cfg.chat_base_url or "").strip()
     chat_key = (cfg.chat_api_key or "").strip()
     chat_models = cfg.normalized_chat_models()
+    tavily_key = (cfg.tavily_api_key or "").strip()
     return {
         "ocr_base_url": ocr_url,
         "ocr_api_key_masked": _mask_key(ocr_key),
         "ocr_has_key": bool(ocr_key),
         "ocr_model": ocr_model,
         "ocr_thinking_level": ocr_level,
+        "ocr_include_in_chat": bool(cfg.ocr_include_in_chat),
+        "ocr_model_description": (cfg.ocr_model_description or "").strip(),
         "analysis_base_url": ana_url,
         "analysis_api_key_masked": _mask_key(ana_key),
         "analysis_has_key": bool(ana_key),
@@ -639,6 +649,8 @@ async def get_admin_llm_config(
         "chat_api_key_masked": _mask_key(chat_key),
         "chat_has_key": bool(chat_key),
         "chat_models": chat_models,
+        "tavily_api_key_masked": _mask_key(tavily_key),
+        "tavily_has_key": bool(tavily_key),
     }
 
 
@@ -663,6 +675,7 @@ async def update_admin_llm_config(
             cleaned_chat_models.append({
                 "model": m,
                 "label": item.label.strip() or m,
+                "description": item.description.strip()[:120],
                 "thinking_level": lvl,
             })
     else:
@@ -678,12 +691,33 @@ async def update_admin_llm_config(
         if (req.chat_api_key is not None and req.chat_api_key.strip())
         else existing_cfg.chat_api_key
     )
+    ocr_include_in_chat = (
+        bool(req.ocr_include_in_chat)
+        if req.ocr_include_in_chat is not None
+        else bool(existing_cfg.ocr_include_in_chat)
+    )
+    ocr_model_desc = (
+        req.ocr_model_description.strip()[:120]
+        if req.ocr_model_description is not None
+        else (existing_cfg.ocr_model_description or "")
+    )
+    tavily_key = (
+        ""
+        if req.tavily_api_key == "__CLEAR__"
+        else (
+            req.tavily_api_key.strip()
+            if (req.tavily_api_key is not None and req.tavily_api_key.strip())
+            else existing_cfg.tavily_api_key
+        )
+    )
 
     merged = {
         "ocr_base_url": req.ocr_base_url.strip() or existing_cfg.ocr_base_url,
         "ocr_api_key": req.ocr_api_key.strip() if req.ocr_api_key.strip() else existing_cfg.ocr_api_key,
         "ocr_model": req.ocr_model.strip() or existing_cfg.ocr_model,
         "ocr_thinking_level": (req.ocr_thinking_level or existing_cfg.ocr_thinking_level or "low").strip().lower(),
+        "ocr_include_in_chat": ocr_include_in_chat,
+        "ocr_model_description": ocr_model_desc,
         "analysis_base_url": req.analysis_base_url.strip() or existing_cfg.analysis_base_url,
         "analysis_api_key": req.analysis_api_key.strip() if req.analysis_api_key.strip() else existing_cfg.analysis_api_key,
         "analysis_model": req.analysis_model.strip() or existing_cfg.analysis_model,
@@ -691,6 +725,7 @@ async def update_admin_llm_config(
         "chat_base_url": chat_base,
         "chat_api_key": chat_key,
         "chat_models": cleaned_chat_models,
+        "tavily_api_key": tavily_key,
     }
     row = (await db.execute(select(SystemConfig).where(SystemConfig.key == "dual_llm_config"))).scalar_one_or_none()
     if row is None:
@@ -713,6 +748,8 @@ async def update_admin_llm_config(
         "ocr_model": merged["ocr_model"],
         "ocr_thinking_level": merged["ocr_thinking_level"],
         "ocr_has_key": bool(merged["ocr_api_key"]),
+        "ocr_include_in_chat": merged["ocr_include_in_chat"],
+        "ocr_model_description": merged["ocr_model_description"],
         "analysis_base_url": merged["analysis_base_url"],
         "analysis_model": merged["analysis_model"],
         "analysis_thinking_level": merged["analysis_thinking_level"],
@@ -720,6 +757,7 @@ async def update_admin_llm_config(
         "chat_base_url": merged["chat_base_url"],
         "chat_has_key": bool(merged["chat_api_key"]),
         "chat_models": merged["chat_models"],
+        "tavily_has_key": bool(merged["tavily_api_key"]),
     }
 
 
@@ -2020,7 +2058,9 @@ class SendChatMessageRequest(BaseModel):
     content: str = ""
     image_base64: str | None = None
     persona_id: str | None = None
-    model_name: str | None = None  # User-selected model from Admin's Channel 3 roster
+    model_name: str | None = None  # User-selected model from Admin's Q&A roster (Channel 3 + optional Channel 1)
+    source_channel: str | None = None  # chat | ocr
+    enable_web_search: bool = False
     channel_override: str | None = None  # chat | analysis | ocr
 
 
@@ -2059,6 +2099,12 @@ def _serialize_chat_session(s: ChatSession) -> dict[str, Any]:
 
 
 def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
+    try:
+        sources = json.loads(m.sources_json or "[]")
+        if not isinstance(sources, list):
+            sources = []
+    except Exception:
+        sources = []
     return {
         "id": m.id,
         "session_id": m.session_id,
@@ -2068,6 +2114,7 @@ def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
         "html_artifact": m.html_artifact,
         "persona_name": m.persona_name or "",
         "model_used": m.model_used or "",
+        "sources": sources,
         "created_at": _iso(m.created_at),
     }
 
@@ -2078,25 +2125,34 @@ async def list_chat_models(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Returns Admin-approved Channel 3 Q&A models for the top-bar model selector.
-    Never exposes API keys or lets users override Admin's thinking_level mapping.
+    Returns Admin-approved Q&A models (Channel 3 + optional Channel 1), including
+    read-only thinking_level and Admin-authored capability description, plus web_search_enabled flag.
+    Never exposes API keys or Base URLs.
     """
     cfg = await load_dual_llm_config(db)
-    models = cfg.normalized_chat_models()
-    if models:
-        safe_models = [{"model": m["model"], "label": m["label"]} for m in models]
+    roster = cfg.list_public_chat_models()
+    web_search_enabled = bool((cfg.tavily_api_key or "").strip())
+    if roster:
         return {
-            "models": safe_models,
-            "default_model": safe_models[0]["model"],
+            "models": roster,
+            "default_model": roster[0]["model"],
             "channel_configured": True,
+            "web_search_enabled": web_search_enabled,
         }
-    # Graceful fallback to Channel 2 model if Admin has not yet configured Channel 3
-    _, _, ana_model, _ = cfg.effective_analysis()
+    # Graceful fallback to Channel 2 model if neither Channel 3 nor Channel 1 is enabled
+    _, _, ana_model, ana_level = cfg.effective_analysis()
     fallback_m = ana_model or "未配置模型"
     return {
-        "models": [{"model": fallback_m, "label": fallback_m}],
+        "models": [{
+            "model": fallback_m,
+            "label": fallback_m,
+            "description": "",
+            "thinking_level": ana_level or "default",
+            "source_channel": "analysis",
+        }],
         "default_model": fallback_m,
         "channel_configured": False,
+        "web_search_enabled": web_search_enabled,
     }
 
 
@@ -2354,6 +2410,8 @@ async def send_chat_message(
         override=dual_cfg,
         preferred_channel=channel,
         selected_model=req.model_name,
+        source_channel=req.source_channel,
+        enable_web_search=bool(req.enable_web_search),
         temperature=float(persona.temperature if persona else 0.7),
     )
 
@@ -2367,6 +2425,7 @@ async def send_chat_message(
         html_artifact=ai_res.get("html_artifact"),
         persona_name=persona.name if persona else "AI 助教",
         model_used=ai_res.get("model_used", ""),
+        sources_json=json.dumps(ai_res.get("sources") or [], ensure_ascii=False),
         created_at=now_a,
     )
     db.add(ai_msg)

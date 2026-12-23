@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -103,9 +104,9 @@ fun ProfileSettingsScreen(
     onLogout: () -> Unit,
     onSyncNow: () -> Unit,
     onSaveAdminDualLlm: (
+        String, String, String, String, Boolean, String,
         String, String, String, String,
-        String, String, String, String,
-        String, String, List<AdminChatModelEntry>,
+        String, String, List<AdminChatModelEntry>, String,
     ) -> Unit,
     onSaveUrls: (String, String) -> Unit,
     onExportPdf: () -> Unit,
@@ -129,6 +130,8 @@ fun ProfileSettingsScreen(
     }
     var ocrModel by remember(adminLlmConfig.ocrModel) { mutableStateOf(adminLlmConfig.ocrModel) }
     var ocrThinking by remember(adminLlmConfig.ocrThinkingLevel) { mutableStateOf(adminLlmConfig.ocrThinkingLevel) }
+    var ocrIncludeInChat by remember(adminLlmConfig.ocrIncludeInChat) { mutableStateOf(adminLlmConfig.ocrIncludeInChat) }
+    var ocrModelDescription by remember(adminLlmConfig.ocrModelDescription) { mutableStateOf(adminLlmConfig.ocrModelDescription) }
 
     var analysisBaseUrl by remember(adminLlmConfig.analysisBaseUrl) { mutableStateOf(adminLlmConfig.analysisBaseUrl) }
     var analysisApiKey by remember(adminLlmConfig.analysisHasKey) {
@@ -142,6 +145,9 @@ fun ProfileSettingsScreen(
         mutableStateOf(if (adminLlmConfig.chatHasKey) SAVED_KEY_SENTINEL else "")
     }
     var enabledChatModels by remember(adminLlmConfig.chatModels) { mutableStateOf(adminLlmConfig.chatModels) }
+    var tavilyApiKey by remember(adminLlmConfig.tavilyHasKey) {
+        mutableStateOf(if (adminLlmConfig.tavilyHasKey) SAVED_KEY_SENTINEL else "")
+    }
 
     var showAuthDialog by remember { mutableStateOf(false) }
     var showChangePwdDialog by remember { mutableStateOf(false) }
@@ -213,6 +219,28 @@ fun ProfileSettingsScreen(
                         },
                     )
 
+                    // Allow Channel 1 model to also appear in AI Q&A model dropdown with custom capability description
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("允许通道一模型加入问答下拉框", style = MaterialTheme.typography.labelLarge, color = palette.inkPrimary)
+                            Text("开启后，问答页模型列表中将同时展示通道一模型及其思考强度", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                        }
+                        Switch(checked = ocrIncludeInChat, onCheckedChange = { ocrIncludeInChat = it })
+                    }
+                    if (ocrIncludeInChat) {
+                        OutlinedTextField(
+                            value = ocrModelDescription,
+                            onValueChange = { ocrModelDescription = it },
+                            label = { Text("通道一模型能力介绍（括号展示，如：视觉识图/综合推导）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
                     HorizontalDivider(color = palette.hairline)
 
                     LlmChannelEditor(
@@ -252,6 +280,39 @@ fun ProfileSettingsScreen(
                         },
                     )
 
+                    HorizontalDivider(color = palette.hairline)
+
+                    // Tavily Real-Time Web Search Configuration (Admin-only, server-side secret)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("联网搜索增强 · Tavily API（全模型通用）", style = MaterialTheme.typography.titleSmall, color = palette.prussianCobalt)
+                        Text(
+                            "填入 Tavily API Key（tvly-...）后，问答页底部将解锁「联网搜索」开关，所有模型均支持实时查资料并附带来源链接。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary,
+                        )
+                        OutlinedTextField(
+                            value = tavilyApiKey,
+                            onValueChange = { newVal ->
+                                if (tavilyApiKey == SAVED_KEY_SENTINEL && newVal.startsWith(SAVED_KEY_SENTINEL)) {
+                                    tavilyApiKey = newVal.removePrefix(SAVED_KEY_SENTINEL)
+                                } else {
+                                    tavilyApiKey = newVal
+                                }
+                            },
+                            label = { Text("Tavily API Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            trailingIcon = {
+                                if (tavilyApiKey.isNotEmpty()) {
+                                    IconButton(onClick = { tavilyApiKey = "" }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "清空重填", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
                     Button(
                         onClick = {
                             onSaveAdminDualLlm(
@@ -259,6 +320,8 @@ fun ProfileSettingsScreen(
                                 if (ocrApiKey == SAVED_KEY_SENTINEL) "" else ocrApiKey,
                                 ocrModel,
                                 ocrThinking,
+                                ocrIncludeInChat,
+                                ocrModelDescription,
                                 analysisBaseUrl,
                                 if (analysisApiKey == SAVED_KEY_SENTINEL) "" else analysisApiKey,
                                 analysisModel,
@@ -266,6 +329,7 @@ fun ProfileSettingsScreen(
                                 chatBaseUrl,
                                 if (chatApiKey == SAVED_KEY_SENTINEL) "" else chatApiKey,
                                 enabledChatModels,
+                                if (tavilyApiKey == SAVED_KEY_SENTINEL) "" else if (tavilyApiKey.isBlank() && adminLlmConfig.tavilyHasKey) "__CLEAR__" else tavilyApiKey,
                             )
                         },
                         enabled = !isAdminSaving,
@@ -274,7 +338,7 @@ fun ProfileSettingsScreen(
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                     ) {
                         Text(
-                            text = if (isAdminSaving) "正在保存并热更新…" else "保存三通道模型配置",
+                            text = if (isAdminSaving) "正在保存并热更新…" else "保存三通道与联网搜索配置",
                             color = palette.paperElevated,
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -958,6 +1022,19 @@ private fun ChatMultiModelChannelEditor(
                                     )
                                 }
                             }
+                            OutlinedTextField(
+                                value = entry.description,
+                                onValueChange = { descVal ->
+                                    onEnabledModelsChange(
+                                        enabledModels.map { item ->
+                                            if (item.model == entry.model) item.copy(description = descVal) else item
+                                        }
+                                    )
+                                },
+                                label = { Text("能力介绍（括号展示，如：深度推理/极速答疑）") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,

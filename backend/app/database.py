@@ -222,6 +222,7 @@ class ChatMessage(Base):
     html_artifact: Mapped[str | None] = mapped_column(Text, nullable=True)
     persona_name: Mapped[str] = mapped_column(String(128), default="")
     model_used: Mapped[str] = mapped_column(String(128), default="")
+    sources_json: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
@@ -255,6 +256,11 @@ async def init_db(target_engine=None) -> None:
             await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN exam_target_date VARCHAR(32) DEFAULT ''")
         if "diorama_weather_mode" not in ucols:
             await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN diorama_weather_mode VARCHAR(16) DEFAULT 'auto'")
+
+        cmres = await conn.exec_driver_sql("PRAGMA table_info(chat_messages)")
+        cmcols = {row[1] for row in cmres.fetchall()}
+        if "sources_json" not in cmcols:
+            await conn.exec_driver_sql("ALTER TABLE chat_messages ADD COLUMN sources_json TEXT DEFAULT '[]'")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

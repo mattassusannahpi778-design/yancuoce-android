@@ -64,6 +64,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [ocrKey, setOcrKey] = useState('');
   const [ocrModel, setOcrModel] = useState('');
   const [ocrThinking, setOcrThinking] = useState('low');
+  const [ocrIncludeInChat, setOcrIncludeInChat] = useState(true);
+  const [ocrModelDesc, setOcrModelDesc] = useState('');
   const [ocrModels, setOcrModels] = useState<string[]>([]);
   const [fetchingOcr, setFetchingOcr] = useState(false);
 
@@ -74,13 +76,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [anaModels, setAnaModels] = useState<string[]>([]);
   const [fetchingAna, setFetchingAna] = useState(false);
 
-  // Channel 3: Multi-model AI Q&A pool (per-model thinking_level)
+  // Channel 3: Multi-model AI Q&A pool (per-model description + thinking_level)
   const [chatUrl, setChatUrl] = useState('');
   const [chatKey, setChatKey] = useState('');
   const [chatEnabledModels, setChatEnabledModels] = useState<AdminChatModelEntry[]>([]);
   const [chatFetchedModels, setChatFetchedModels] = useState<string[]>([]);
   const [customChatModel, setCustomChatModel] = useState('');
   const [fetchingChat, setFetchingChat] = useState(false);
+
+  // Tavily Real-Time Web Search API key
+  const [tavilyKey, setTavilyKey] = useState('');
   const [savingLlm, setSavingLlm] = useState(false);
 
   // Admin Annual Report publisher — always dynamically targets the current calendar year!
@@ -101,11 +106,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setOcrUrl(cfg.ocr_base_url || '');
         setOcrModel(cfg.ocr_model || '');
         setOcrThinking(cfg.ocr_thinking_level || 'low');
+        setOcrIncludeInChat(cfg.ocr_include_in_chat !== false);
+        setOcrModelDesc(cfg.ocr_model_description || '');
         setAnaUrl(cfg.analysis_base_url || '');
         setAnaModel(cfg.analysis_model || '');
         setAnaThinking(cfg.analysis_thinking_level || 'medium');
         setChatUrl(cfg.chat_base_url || '');
-        setChatEnabledModels(Array.isArray(cfg.chat_models) ? cfg.chat_models : []);
+        setChatEnabledModels(
+          Array.isArray(cfg.chat_models)
+            ? cfg.chat_models.map((m) => ({ ...m, description: m.description || '' }))
+            : []
+        );
       })
       .catch(() => {});
   }, [isAdmin, cloudBaseUrl, authToken]);
@@ -154,7 +165,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (prev.some((x) => x.model === clean)) {
         return prev.filter((x) => x.model !== clean);
       }
-      return [...prev, { model: clean, label: clean, thinking_level: 'default' }];
+      return [...prev, { model: clean, label: clean, description: '', thinking_level: 'default' }];
     });
   };
 
@@ -164,7 +175,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setChatEnabledModels((prev) =>
       prev.some((x) => x.model === clean)
         ? prev
-        : [...prev, { model: clean, label: clean, thinking_level: 'default' }]
+        : [...prev, { model: clean, label: clean, description: '', thinking_level: 'default' }]
     );
     setCustomChatModel('');
   };
@@ -177,6 +188,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ocr_api_key: ocrKey.trim(),
         ocr_model: ocrModel.trim(),
         ocr_thinking_level: ocrThinking,
+        ocr_include_in_chat: ocrIncludeInChat,
+        ocr_model_description: ocrModelDesc.trim(),
         analysis_base_url: anaUrl.trim(),
         analysis_api_key: anaKey.trim(),
         analysis_model: anaModel.trim(),
@@ -184,14 +197,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         chat_base_url: chatUrl.trim(),
         chat_api_key: chatKey.trim(),
         chat_models: chatEnabledModels,
+        tavily_api_key: tavilyKey.trim(),
       });
       setOcrKey('');
       setAnaKey('');
       setChatKey('');
+      setTavilyKey('');
       const refreshed = await getAdminLlmConfig(cloudBaseUrl, authToken);
       setLlmCfg(refreshed);
-      setChatEnabledModels(Array.isArray(refreshed.chat_models) ? refreshed.chat_models : []);
-      onToast('云端三通道大模型配置已热更新，手机端与桌面端立即生效');
+      setChatEnabledModels(
+        Array.isArray(refreshed.chat_models)
+          ? refreshed.chat_models.map((m) => ({ ...m, description: m.description || '' }))
+          : []
+      );
+      onToast('云端三通道模型、能力简介与联网搜索配置已热更新');
     } catch (err) {
       onToast(err instanceof Error ? err.message : '保存模型配置失败');
     } finally {
@@ -424,11 +443,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="field-label">思考强度（Thinking Level）</label>
                   <select className="select" value={ocrThinking} onChange={(e) => setOcrThinking(e.target.value)}>
                     <option value="default">default（模型默认）</option>
+                    <option value="minimal">minimal（极低）</option>
                     <option value="low">low（快速识图推荐）</option>
                     <option value="medium">medium</option>
                     <option value="high">high</option>
                   </select>
                 </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer', marginTop: 2 }}>
+                  <input
+                    type="checkbox"
+                    checked={ocrIncludeInChat}
+                    onChange={(e) => setOcrIncludeInChat(e.target.checked)}
+                  />
+                  <span>同时允许通道一模型加入 AI 问答下拉列表</span>
+                </label>
+                {ocrIncludeInChat && (
+                  <div>
+                    <label className="field-label">通道一模型能力介绍（问答下拉括号展示）</label>
+                    <input
+                      className="input"
+                      value={ocrModelDesc}
+                      onChange={(e) => setOcrModelDesc(e.target.value)}
+                      placeholder="例如：视觉识图/综合多模态"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Channel 2: Analysis & Taxonomy */}
@@ -613,47 +652,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         key={entry.model}
                         style={{
                           display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 10,
-                          padding: '8px 12px',
+                          flexDirection: 'column',
+                          gap: 8,
+                          padding: '10px 12px',
                           borderRadius: 9,
                           background: 'var(--paper-elevated)',
                           border: '1px solid var(--hairline)',
                         }}
                       >
-                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>{entry.model}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>思考强度</span>
-                          <select
-                            className="select"
-                            style={{ width: 130, padding: '4px 8px', fontSize: 12 }}
-                            value={entry.thinking_level}
-                            onChange={(e) => {
-                              const nextLevel = e.target.value;
-                              setChatEnabledModels((prev) =>
-                                prev.map((x) =>
-                                  x.model === entry.model ? { ...x, thinking_level: nextLevel } : x
-                                )
-                              );
-                            }}
-                          >
-                            <option value="default">默认</option>
-                            <option value="minimal">极低 (minimal)</option>
-                            <option value="low">低 (low)</option>
-                            <option value="medium">中 (medium)</option>
-                            <option value="high">高 (high)</option>
-                          </select>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="移除模型"
-                            style={{ color: 'var(--seal-vermilion)' }}
-                            onClick={() => setChatEnabledModels((prev) => prev.filter((x) => x.model !== entry.model))}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>{entry.model}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>思考强度</span>
+                            <select
+                              className="select"
+                              style={{ width: 136, padding: '4px 8px', fontSize: 12 }}
+                              value={entry.thinking_level}
+                              onChange={(e) => {
+                                const nextLevel = e.target.value;
+                                setChatEnabledModels((prev) =>
+                                  prev.map((x) =>
+                                    x.model === entry.model ? { ...x, thinking_level: nextLevel } : x
+                                  )
+                                );
+                              }}
+                            >
+                              <option value="default">默认</option>
+                              <option value="minimal">极低 (minimal)</option>
+                              <option value="low">低 (low)</option>
+                              <option value="medium">中 (medium)</option>
+                              <option value="high">高 (high)</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="移除模型"
+                              style={{ color: 'var(--seal-vermilion)' }}
+                              onClick={() => setChatEnabledModels((prev) => prev.filter((x) => x.model !== entry.model))}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
                         </div>
+                        <input
+                          className="input"
+                          style={{ padding: '5px 10px', fontSize: 12 }}
+                          value={entry.description || ''}
+                          onChange={(e) => {
+                            const nextDesc = e.target.value;
+                            setChatEnabledModels((prev) =>
+                              prev.map((x) =>
+                                x.model === entry.model ? { ...x, description: nextDesc } : x
+                              )
+                            );
+                          }}
+                          placeholder="模型能力介绍（括号展示在问答下拉框中，如：深度推理 / 数学推导 / 极速答疑）"
+                        />
                       </div>
                     ))}
                   </div>
@@ -661,10 +715,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {/* Tavily Real-Time Web Search Secret Config */}
+            <div
+              style={{
+                marginTop: 14,
+                padding: 16,
+                borderRadius: 12,
+                background: 'var(--paper-canvas)',
+                border: '1px solid var(--hairline)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--cobalt)' }}>
+                联网搜索增强 · Tavily API（全模型通用，密钥仅存服务端）
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                填入 Tavily API Key（<code>tvly-...</code>）后，问答页底部解锁「联网搜索」开关，所有通道模型均支持实时查资料并返回可点击的引用来源。
+              </div>
+              <div>
+                <label className="field-label">
+                  Tavily API Key（服务端状态：{llmCfg?.tavily_has_key ? `已配置 ${llmCfg.tavily_api_key_masked}` : '未配置'}）
+                </label>
+                <input
+                  type="password"
+                  className="input"
+                  value={tavilyKey}
+                  onChange={(e) => setTavilyKey(e.target.value)}
+                  placeholder={llmCfg?.tavily_has_key ? '留空保持当前密钥，或输入新密钥覆盖' : '输入 tvly-... API Key'}
+                />
+              </div>
+            </div>
+
             <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
               <button type="button" className="btn btn-primary" disabled={savingLlm} onClick={handleSaveLlm}>
                 <KeyRound size={15} />
-                {savingLlm ? '保存并热更新中…' : '保存云端三通道配置'}
+                {savingLlm ? '保存并热更新中…' : '保存三通道与联网搜索配置'}
               </button>
             </div>
           </section>

@@ -355,13 +355,16 @@ export async function updateAdminLlmConfig(
     ocr_api_key: string;
     ocr_model: string;
     ocr_thinking_level: string;
+    ocr_include_in_chat?: boolean;
+    ocr_model_description?: string;
     analysis_base_url: string;
     analysis_api_key: string;
     analysis_model: string;
     analysis_thinking_level: string;
     chat_base_url?: string;
     chat_api_key?: string;
-    chat_models?: Array<{ model: string; label?: string; thinking_level: string }>;
+    chat_models?: Array<{ model: string; label?: string; description?: string; thinking_level: string }>;
+    tavily_api_key?: string;
   }
 ) {
   return apiRequest<Record<string, unknown>>(baseUrl, '/api/v1/admin/llm-config', {
@@ -391,15 +394,33 @@ export async function fetchAdminLlmModels(
   );
 }
 
-// ── AI Q&A Channel 3 Models, Modes & Cloud Chat History ──
+// ── AI Q&A Channel 3 + Optional Channel 1 Models, Modes & Cloud Chat History ──
 export async function fetchChatModels(
   baseUrl: string,
   token: string
-): Promise<{ models: Array<{ model: string; label: string }>; default_model: string; channel_configured: boolean }> {
+): Promise<{
+  models: Array<{
+    model: string;
+    label: string;
+    description: string;
+    thinking_level: string;
+    source_channel: 'chat' | 'ocr' | 'analysis';
+  }>;
+  default_model: string;
+  channel_configured: boolean;
+  web_search_enabled: boolean;
+}> {
   return apiRequest<{
-    models: Array<{ model: string; label: string }>;
+    models: Array<{
+      model: string;
+      label: string;
+      description: string;
+      thinking_level: string;
+      source_channel: 'chat' | 'ocr' | 'analysis';
+    }>;
     default_model: string;
     channel_configured: boolean;
+    web_search_enabled: boolean;
   }>(baseUrl, '/api/v1/chat/models', { token, timeoutMs: 15000 });
 }
 export async function fetchChatPersonas(baseUrl: string, token: string, includeInactive = false): Promise<AiPersona[]> {
@@ -509,6 +530,8 @@ export async function sendChatMessage(
     image_base64?: string | null;
     persona_id?: string | null;
     model_name?: string | null;
+    source_channel?: 'chat' | 'ocr' | 'analysis' | null;
+    enable_web_search?: boolean;
     channel_override?: 'chat' | 'analysis' | 'ocr' | null;
   }
 ) {
