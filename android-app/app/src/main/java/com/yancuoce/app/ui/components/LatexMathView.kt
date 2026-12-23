@@ -300,6 +300,38 @@ private fun buildKatexHtml(
           padding: 2px 0 4px 0;
         }
         strong { color: $accentHex; font-weight: 600; }
+        h1, h2, h3, h4 {
+          margin: 12px 0 6px 0;
+          font-weight: 700;
+          line-height: 1.4;
+          color: $textHex;
+        }
+        h1 { font-size: 1.18em; }
+        h2 { font-size: 1.10em; border-bottom: 1px solid $borderHex; padding-bottom: 3px; }
+        h3, h4 { font-size: 1.03em; color: $accentHex; }
+        ul, ol { margin: 4px 0 8px 0; padding-left: 20px; }
+        li { margin: 3px 0; }
+        blockquote {
+          margin: 8px 0;
+          padding: 6px 10px;
+          border-left: 3px solid $accentHex;
+          background: $codeBgHex;
+          border-radius: 0 6px 6px 0;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          margin: 8px 0;
+          font-size: 0.92em;
+        }
+        th, td {
+          border: 1px solid $borderHex;
+          padding: 5px 8px;
+          text-align: left;
+          vertical-align: top;
+        }
+        th { background: $codeBgHex; font-weight: 600; }
+        hr { border: none; border-top: 1px solid $borderHex; margin: 10px 0; }
         code {
           background: $codeBgHex;
           padding: 1px 5px;
@@ -481,12 +513,110 @@ private fun cleanProseSegment(prose: String): String {
     return p
 }
 
+private fun formatInlineMarkdown(escapedLine: String): String {
+    var s = Regex("\\*\\*(.+?)\\*\\*").replace(escapedLine, "<strong>$1</strong>")
+    s = Regex("`([^`]+)`").replace(s, "<code>$1</code>")
+    return s
+}
+
 private fun escapeHtmlKeepingMath(raw: String): String {
-    val safe = raw
+    // Protect display math blocks `$$...$$` so multi-line LaTeX matrices/aligned stay intact
+    val mathBlocks = mutableListOf<String>()
+    val protected = Regex("""\$\$[\s\S]*?\$\$""").replace(raw) { m ->
+        val idx = mathBlocks.size
+        mathBlocks.add(
+            m.value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        )
+        "@@MATH_BLOCK_${idx}@@"
+    }
+
+    val safe = protected
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
-    val withBold = Regex("\\*\\*(.+?)\\*\\*").replace(safe, "<strong>$1</strong>")
-    val withCode = Regex("`([^`]+)`").replace(withBold, "<code>$1</code>")
-    return withCode.replace("\n", "<br/>")
+
+    val lines = safe.split("\n")
+    val out = StringBuilder(safe.length + 128)
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmed = line.trim()
+
+        // Horizontal rule
+        if (trimmed == "---" || trimmed == "***") {
+            out.append("<hr/>")
+            i++
+            continue
+        }
+
+        // Markdown table (`| a | b |` followed by `| --- | --- |`)
+        if (trimmed.startsWith("|") && trimmed.endsWith("|") && i + 1 < lines.size) {
+            val sep = lines[i + 1].trim()
+            if (sep.startsWith("|") && sep.contains("---")) {
+                val headers = trimmed.trim('|').split("|").map { formatInlineMarkdown(it.trim()) }
+                out.append("<table><thead><tr>")
+                headers.forEach { out.append("<th>").append(it).append("</th>") }
+                out.append("</tr></thead><tbody>")
+                i += 2
+                while (i < lines.size) {
+                    val rowT = lines[i].trim()
+                    if (!rowT.startsWith("|")) break
+                    val cells = rowT.trim('|').split("|").map { formatInlineMarkdown(it.trim()) }
+                    out.append("<tr>")
+                    cells.forEach { out.append("<td>").append(it).append("</td>") }
+                    out.append("</tr>")
+                    i++
+                }
+                out.append("</tbody></table>")
+                continue
+            }
+        }
+
+        // Headings (`#`, `##`, `###`, `####`)
+        val hMatch = Regex("""^(#{1,4})\s+(.+)$""").find(trimmed)
+        if (hMatch != null) {
+            val level = hMatch.groupValues[1].length
+            val body = formatInlineMarkdown(hMatch.groupValues[2].trim())
+            out.append("<h$level>").append(body).append("</h$level>")
+            i++
+            continue
+        }
+
+        // Blockquote (`> ...`)
+        if (trimmed.startsWith("&gt;")) {
+            val bqLines = mutableListOf<String>()
+            while (i < lines.size && lines[i].trim().startsWith("&gt;")) {
+                bqLines.add(formatInlineMarkdown(lines[i].trim().removePrefix("&gt;").trim()))
+                i++
+            }
+            out.append("<blockquote>").append(bqLines.joinToString("<br/>")).append("</blockquote>")
+            continue
+        }
+
+        // Unordered bullet list (`- ` or `* `)
+        if (Regex("""^[-*•]\s+.+""").matches(trimmed)) {
+            out.append("<ul>")
+            while (i < lines.size && Regex("""^[-*•]\s+.+""").matches(lines[i].trim())) {
+                val itemBody = formatInlineMarkdown(lines[i].trim().replaceFirst(Regex("""^[-*•]\s+"""), ""))
+                out.append("<li>").append(itemBody).append("</li>")
+                i++
+            }
+            out.append("</ul>")
+            continue
+        }
+
+        // Regular line
+        if (trimmed.isEmpty()) {
+            out.append("<div style='height:6px'></div>")
+        } else {
+            out.append("<div>").append(formatInlineMarkdown(line)).append("</div>")
+        }
+        i++
+    }
+
+    var finalHtml = out.toString()
+    mathBlocks.forEachIndexed { idx, block ->
+        finalHtml = finalHtml.replace("@@MATH_BLOCK_${idx}@@", block)
+    }
+    return finalHtml
 }

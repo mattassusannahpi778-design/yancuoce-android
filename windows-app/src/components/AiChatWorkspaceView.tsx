@@ -258,6 +258,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   const [savingPrompt, setSavingPrompt] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const skipFetchSessionRef = useRef<string | null>(null);
 
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -298,6 +299,10 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   useEffect(() => {
     if (!activeSessionId) {
       setMessages([]);
+      return;
+    }
+    if (skipFetchSessionRef.current === activeSessionId) {
+      skipFetchSessionRef.current = null;
       return;
     }
     setLoadingMessages(true);
@@ -373,6 +378,21 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
     setInputText('');
     setAttachedImageBase64(null);
 
+    // Show user's own bubble IMMEDIATELY (0ms) and keep it visible while AI thinks!
+    const tempId = `temp-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: tempId,
+        session_id: activeSessionId || 'pending',
+        role: 'user',
+        content: text,
+        image_base64: imgToSend,
+        persona_name: currentMode.name,
+        created_at: new Date().toISOString(),
+      },
+    ]);
+
     try {
       let sid = activeSessionId;
       if (!sid) {
@@ -381,23 +401,10 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
           persona_id: currentMode.id,
         });
         sid = created.session.id;
+        skipFetchSessionRef.current = sid;
         setSessions((prev) => [created.session, ...prev]);
         setActiveSessionId(sid);
       }
-
-      const tempId = `temp-${Date.now()}`;
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: tempId,
-          session_id: sid!,
-          role: 'user',
-          content: text,
-          image_base64: imgToSend,
-          persona_name: currentMode.name,
-          created_at: new Date().toISOString(),
-        },
-      ]);
 
       const res = await sendChatMessage(cloudBaseUrl, authToken, sid, {
         content: text,

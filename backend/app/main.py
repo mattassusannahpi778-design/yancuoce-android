@@ -2436,5 +2436,6 @@ async def send_chat_message(
         "session": _serialize_chat_session(s),
         "user_message": _serialize_chat_message(user_msg),
         "assistant_message": _serialize_chat_message(ai_msg),
+        "search_queries": ai_res.get("search_queries") or [],
         "used_live_llm": ai_res.get("used_live_llm", False),
     }

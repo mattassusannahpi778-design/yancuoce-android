@@ -998,31 +998,96 @@ def extract_html_artifact(text: str) -> str | None:
     return None
 
 
+async def plan_web_search_queries(
+    user_text: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+) -> list[str]:
+    """
+    Decompose a conversational or multi-part user question into 1-3 crisp, high-recall
+    search engine queries (removing filler like '联网搜索', expanding abbreviations like
+    'AA榜' -> 'Artificial Analysis Intelligence Index leaderboard', and adding English
+    queries for global benchmarks/releases). Falls back cleanly to deterministic splitting.
+    """
+    from datetime import datetime, timedelta, timezone as _tz
+
+    today_str = datetime.now(_tz(timedelta(hours=8))).strftime("%Y-%m-%d")
+    cleaned = re.sub(r"^(请帮我|请|帮我)?\s*(联网搜索|联网查询|上网查一下|查一下|搜一下)[，,：:\s]*", "", (user_text or "").strip())
+    if not cleaned:
+        return []
+
+    # Try fast LLM query decomposition first (minimal thinking, ~1s)
+    if api_key and base_url and model:
+        try:
+            planner_messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        f"你是搜索引擎查询词拆解器。当前日期：{today_str}。\n"
+                        "将用户问题拆解为 1 到 3 条精准、无废话的搜索关键词（去掉「联网搜索」「请告诉我」等指令词）。\n"
+                        "规则：\n"
+                        "1. 如果问题包含多个独立子问题（例如问 A 又问 B），必须拆分成多条独立查询，每条聚焦一个主题；\n"
+                        "2. 涉及全球榜单/AI模型/科技缩写时，补全标准英文或中英混合检索词（例如「AA榜」→「Artificial Analysis Intelligence Index China LLM leaderboard scores」，并带上最新年份）；\n"
+                        "3. 严格只输出 JSON：{\"queries\": [\"query1\", \"query2\"]}"
+                    ),
+                },
+                {"role": "user", "content": cleaned[:600]},
+            ]
+            raw = await _call_direct_llm(
+                base_url=base_url,
+                api_key=api_key,
+                model=model,
+                thinking_level="minimal",
+                messages=planner_messages,
+                temperature=0.0,
+                json_mode=True,
+            )
+            parsed = _extract_json_block(raw)
+            qs = [str(q).strip()[:200] for q in (parsed.get("queries") or []) if str(q).strip()]
+            if qs:
+                return list(dict.fromkeys(qs))[:3]
+        except Exception:
+            pass
+
+    # Deterministic fallback: split compound questions by `？`/`?`/`以及`/`还有`
+    parts = [p.strip(" ，,。；;、") for p in re.split(r"[？?]|以及|还有|另外", cleaned) if p.strip(" ，,。；;、")]
+    expanded: list[str] = []
+    for p in parts[:3]:
+        if re.search(r"AA榜|Artificial\s*Analysis", p, re.I):
+            expanded.append(f"Artificial Analysis Intelligence Index China LLM leaderboard top models score {today_str[:4]}")
+        expanded.append(p[:180])
+    return list(dict.fromkeys(expanded))[:3] or [cleaned[:200]]
+
+
 async def tavily_web_search(
     query: str,
     api_key: str,
     max_results: int = 5,
-) -> list[dict[str, str]]:
+    search_depth: str = "advanced",
+) -> tuple[list[dict[str, str]], str]:
     """
     Execute real-time web search via Tavily Search API (`POST https://api.tavily.com/search`).
-    Works universally for ALL models (DeepSeek, Gemini, Sage, custom proxies).
+    Uses `search_depth="advanced"` + `include_answer=True` for high-precision tables, rankings & latest releases.
     """
     clean_q = (query or "").strip()
     clean_key = (api_key or "").strip()
     if not clean_q or not clean_key:
-        return []
+        return [], ""
     payload = {
         "api_key": clean_key,
         "query": clean_q[:380],
-        "search_depth": "basic",
+        "search_depth": search_depth,
         "max_results": max(1, min(8, int(max_results))),
-        "include_answer": False,
+        "include_answer": True,
         "include_raw_content": False,
     }
-    async with httpx.AsyncClient(timeout=18.0) as client:
+    async with httpx.AsyncClient(timeout=22.0) as client:
         resp = await client.post("https://api.tavily.com/search", json=payload)
         resp.raise_for_status()
         data = resp.json()
+        answer_text = str(data.get("answer") or "").strip()[:700]
         out: list[dict[str, str]] = []
         for item in data.get("results") or []:
             if not isinstance(item, dict):
@@ -1030,13 +1095,57 @@ async def tavily_web_search(
             title = str(item.get("title") or "").strip()
             url = str(item.get("url") or "").strip()
             content = str(item.get("content") or "").strip()
+            score = float(item.get("score") or 0.0)
             if url and (title or content):
                 out.append({
                     "title": title or url,
                     "url": url,
-                    "snippet": content[:420],
+                    "snippet": content[:900],
+                    "score": score,
                 })
-        return out
+        return out, answer_text
+
+
+async def multi_query_tavily_search(
+    queries: list[str],
+    api_key: str,
+    max_total_results: int = 8,
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Run decomposed Tavily queries in parallel, deduplicate by URL, and rank by relevance."""
+    import asyncio as _asyncio
+
+    clean_qs = [q.strip() for q in queries if q and q.strip()][:3]
+    if not clean_qs or not (api_key or "").strip():
+        return [], []
+
+    tasks = [tavily_web_search(q, api_key, max_results=5, search_depth="advanced") for q in clean_qs]
+    results = await _asyncio.gather(*tasks, return_exceptions=True)
+
+    seen_urls: set[str] = set()
+    merged: list[dict[str, str]] = []
+    answers: list[str] = []
+    first_error: Exception | None = None
+
+    for q, res in zip(clean_qs, results):
+        if isinstance(res, Exception):
+            if first_error is None:
+                first_error = res
+            continue
+        items, ans = res
+        if ans:
+            answers.append(f"检索「{q}」摘要：{ans}")
+        for it in items:
+            u = it["url"]
+            if u in seen_urls:
+                continue
+            seen_urls.add(u)
+            merged.append(it)
+
+    if not merged and not answers and first_error is not None:
+        raise first_error
+
+    merged.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
+    return merged[:max_total_results], answers
 
 
 async def chat_with_persona(
@@ -1068,11 +1177,23 @@ async def chat_with_persona(
         base_url, api_key, model, thinking_level = override.effective_chat(selected_model)
 
     web_sources: list[dict[str, str]] = []
+    web_answers: list[str] = []
+    search_queries: list[str] = []
     web_search_note = ""
     if enable_web_search and user_text.strip():
         if override.tavily_api_key.strip():
             try:
-                web_sources = await tavily_web_search(user_text.strip(), override.tavily_api_key, max_results=5)
+                search_queries = await plan_web_search_queries(
+                    user_text.strip(),
+                    base_url=base_url,
+                    api_key=api_key,
+                    model=model,
+                )
+                web_sources, web_answers = await multi_query_tavily_search(
+                    search_queries,
+                    override.tavily_api_key,
+                    max_total_results=8,
+                )
             except Exception as exc:
                 web_search_note = f"（联网检索暂时不可用：{str(exc)[:80]}，以下基于模型自身知识作答）"
         else:
@@ -1091,17 +1212,21 @@ async def chat_with_persona(
             messages.append({"role": "assistant" if r == "assistant" else "user", "content": c})
 
     effective_user_text = user_text.strip()
-    if web_sources:
+    if web_sources or web_answers:
         from datetime import datetime, timedelta, timezone as _tz
 
         today_str = datetime.now(_tz(timedelta(hours=8))).strftime("%Y-%m-%d")
-        refs_lines = []
-        for idx, src in enumerate(web_sources, start=1):
-            refs_lines.append(f"[{idx}] {src['title']} ({src['url']})\n{src['snippet']}")
+        sections: list[str] = [f"【实时联网检索结果 · {today_str} | 检索词：{' / '.join(search_queries)}】"]
+        if web_answers:
+            sections.append("【引擎直出摘要】\n" + "\n".join(web_answers))
+        if web_sources:
+            refs_lines = []
+            for idx, src in enumerate(web_sources, start=1):
+                refs_lines.append(f"[{idx}] {src['title']} ({src['url']})\n{src['snippet']}")
+            sections.append("【网页正文片段】\n" + "\n\n".join(refs_lines))
         effective_user_text = (
-            f"【实时联网检索结果 · {today_str}】\n"
-            + "\n\n".join(refs_lines)
-            + "\n\n请优先结合以上最新联网资料准确回答下方问题，并在关键事实处用 [1]、[2] 标注参考来源：\n"
+            "\n\n".join(sections)
+            + "\n\n请严格基于以上最新实时检索资料完整回答下方问题，对每个关键数据、版本名和分数标注对应引用编号 [1]、[2]；如某子问题确无最新检索数据，再明确区分说明：\n"
             + effective_user_text
         )
 
@@ -1139,6 +1264,7 @@ async def chat_with_persona(
             "model_used": model,
             "thinking_level_used": thinking_level,
             "sources": [{"title": s["title"], "url": s["url"]} for s in web_sources],
+            "search_queries": search_queries,
             "used_live_llm": True,
         }
     except Exception as exc:

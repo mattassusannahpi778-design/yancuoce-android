@@ -134,6 +134,7 @@ fun AiChatScreen(
 
     var sessions by remember { mutableStateOf<List<CloudChatSession>>(emptyList()) }
     var activeSessionId by remember { mutableStateOf<String?>(null) }
+    var skipNextHistoryFetchFor by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf<List<CloudChatMessage>>(emptyList()) }
     var inputText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
@@ -143,8 +144,9 @@ fun AiChatScreen(
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, isSending) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
+        val totalItems = messages.size + if (isSending) 1 else 0
+        if (totalItems > 0) {
+            listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0))
         }
     }
 
@@ -174,11 +176,19 @@ fun AiChatScreen(
 
     LaunchedEffect(activeSessionId) {
         val sid = activeSessionId ?: run {
-            messages = emptyList()
+            if (!isSending) messages = emptyList()
+            return@LaunchedEffect
+        }
+        if (skipNextHistoryFetchFor == sid) {
+            skipNextHistoryFetchFor = null
             return@LaunchedEffect
         }
         runCatching { api.fetchChatMessages(settings, sid) }
-            .onSuccess { messages = it }
+            .onSuccess { fetched ->
+                if (!isSending) {
+                    messages = fetched
+                }
+            }
             .onFailure { errorMsg = it.message }
     }
 
@@ -188,10 +198,20 @@ fun AiChatScreen(
     fun sendPrompt(raw: String) {
         val text = raw.trim()
         if (text.isBlank() || isSending) return
+        val tempId = "temp-${System.currentTimeMillis()}"
+        val tempMsg = CloudChatMessage(
+            id = tempId,
+            sessionId = activeSessionId ?: "pending",
+            role = "user",
+            content = text,
+        )
+        // Show user's own bubble IMMEDIATELY (0ms) and keep it visible throughout AI thinking!
+        messages = messages + tempMsg
+        isSending = true
+        errorMsg = null
+        inputText = ""
+
         scope.launch {
-            isSending = true
-            errorMsg = null
-            inputText = ""
             try {
                 var sid = activeSessionId
                 if (sid == null) {
@@ -201,16 +221,10 @@ fun AiChatScreen(
                         personaId = currentPersona.id,
                     )
                     sid = created.id
+                    skipNextHistoryFetchFor = sid
                     sessions = listOf(created) + sessions
                     activeSessionId = sid
                 }
-                val tempMsg = CloudChatMessage(
-                    id = "temp-${System.currentTimeMillis()}",
-                    sessionId = sid,
-                    role = "user",
-                    content = text,
-                )
-                messages = messages + tempMsg
                 val (updatedSession, pair) = api.sendChatMessage(
                     settings = settings,
                     sessionId = sid,
@@ -220,7 +234,7 @@ fun AiChatScreen(
                     sourceChannel = currentOpt?.sourceChannel,
                     enableWebSearch = enableWebSearch,
                 )
-                messages = messages.filterNot { it.id == tempMsg.id } + pair.first + pair.second
+                messages = messages.filterNot { it.id == tempId } + pair.first + pair.second
                 sessions = listOf(updatedSession) + sessions.filterNot { it.id == updatedSession.id }
             } catch (e: Exception) {
                 errorMsg = "发送失败：${e.message}"

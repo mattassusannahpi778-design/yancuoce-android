@@ -7,7 +7,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
@@ -29,6 +32,7 @@ import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -220,6 +224,8 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                         }
                     }
 
+                    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         HorizontalPager(
                             state = pagerState,
@@ -254,7 +260,8 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .statusBarsPadding()
-                                        .padding(bottom = 76.dp),
+                                        .imePadding()
+                                        .padding(bottom = if (isImeVisible) 0.dp else 76.dp),
                                 ) {
                                     WorkspaceHubScreen(
                                         settings = settings,
@@ -281,23 +288,25 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                             }
                         }
 
-                        // Floating Silky 2-Tab Capsule Dock
-                        SilkyTwoTabDock(
-                            selectedIndex = pagerState.currentPage,
-                            pageFraction = continuousFraction,
-                            forceDarkGlass = pagerState.currentPage == 0,
-                            onSelect = { target ->
-                                coroutineScope.launch {
-                                    pagerState.animateScrollToPage(target)
-                                }
-                            },
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                        )
+                        // Floating Silky 2-Tab Capsule Dock (auto-hides when soft keyboard is open so input box is never obscured!)
+                        if (!isImeVisible) {
+                            SilkyTwoTabDock(
+                                selectedIndex = pagerState.currentPage,
+                                pageFraction = continuousFraction,
+                                forceDarkGlass = pagerState.currentPage == 0,
+                                onSelect = { target ->
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(target)
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
+                        }
                     }
                 }
 
                 composable("settings") {
-                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                         ProfileSettingsScreen(
                         settings = settings,
                         adminLlmConfig = adminLlmConfig,

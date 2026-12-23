@@ -1,15 +1,16 @@
 {
-    "versionCode":  14,
-    "versionName":  "1.0.13",
+    "versionCode":  15,
+    "versionName":  "1.0.14",
     "releaseDate":  "2026-12-23",
     "mandatory":  false,
     "changelog":  [
-                      "问答模型下拉列表与顶栏胶囊新增思考强度只读展示与括号能力介绍",
-                      "支持允许通道一模型加入问答列表并独立路由，管理员可随时自定义每个模型的能力简介",
-                      "全端接入 Tavily 实时联网搜索（管理员服务端配置 Key，全模型通用，回答附带可点击参考来源）"
+                      "升级 Tavily 联网搜索为智能多查询拆解 + 并行 advanced 深搜，显著提升复合问题与英文榜单命中率",
+                      "彻底修复安卓软键盘弹出时遮挡底部输入框的问题（imePadding + 自动收起悬浮栏）",
+                      "修复发送消息后模型思考期间看不到自己气泡的竞态 Bug（全端 0ms 瞬显）",
+                      "升级安卓问答 Markdown 标题、列表、引用与表格原生排版渲染"
                   ],
-    "sha256":  "18f0f843fec581a99b59ffc78dd9f65bbdf4bf8b1d154b293a94e838032753d0",
-    "fileSizeBytes":  13393176,
+    "sha256":  "b11a7eecc7565e04b0cb690ad3cdf4be49a0ed393302240b82fc48d806034db8",
+    "fileSizeBytes":  13409560,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
