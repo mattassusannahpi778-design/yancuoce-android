@@ -503,7 +503,34 @@ dialog.app-modal::backdrop {
   padding: 11px 13px;
   border-radius: 10px;
   background: var(--paper-canvas);
-  border: 1px solid var(--hairline);
+  border: 1.5px solid var(--hairline);
+  text-align: left;
+  width: 100%;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
+}
+
+.opt-card.clickable {
+  cursor: pointer;
+}
+
+.opt-card.clickable:hover {
+  border-color: var(--cobalt);
+  background: color-mix(in srgb, var(--cobalt-soft) 55%, var(--paper-canvas));
+}
+
+.opt-card.selected {
+  border-color: var(--cobalt);
+  background: var(--cobalt-soft);
+}
+
+.opt-card.correct {
+  border-color: var(--jade);
+  background: var(--jade-soft);
+}
+
+.opt-card.wrong {
+  border-color: var(--seal-vermilion);
+  background: var(--seal-vermilion-soft);
 }
 
 .opt-badge {
@@ -520,6 +547,21 @@ dialog.app-modal::backdrop {
   margin-top: 2px;
 }
 
+.opt-card.selected .opt-badge {
+  background: var(--cobalt);
+  color: #FFFFFF;
+}
+
+.opt-card.correct .opt-badge {
+  background: var(--jade);
+  color: #FFFFFF;
+}
+
+.opt-card.wrong .opt-badge {
+  background: var(--seal-vermilion);
+  color: #FFFFFF;
+}
+
 .opt-body {
   flex: 1;
   min-width: 0;
@@ -531,7 +573,10 @@ dialog.app-modal::backdrop {
 /* Workspace Layout */
 .workspace-shell {
   flex: 1;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   background: var(--paper-canvas);
 }

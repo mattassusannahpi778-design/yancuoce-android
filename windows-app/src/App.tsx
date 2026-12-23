@@ -74,7 +74,7 @@ const INITIAL_STORE: PersistedDesktopState = {
 export const App: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
   const [store, setStore] = useState<PersistedDesktopState>(INITIAL_STORE);
-  const [appVersion, setAppVersion] = useState('1.0.14');
+  const [appVersion, setAppVersion] = useState('1.0.15');
 
   const [activeTab, setActiveTab] = useState<MainTab>('feedback');
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('exams');
@@ -624,7 +624,7 @@ export const App: React.FC = () => {
           onRegister={handleRegister}
         />
       ) : (
-        <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
+        <div style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden', position: 'relative', display: 'flex' }}>
           {/* Keep 3D Diorama mounted (hidden & paused when on Workspace) for zero-lag instant tab switch */}
           <div
             style={{

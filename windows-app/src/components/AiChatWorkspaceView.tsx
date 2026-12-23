@@ -257,7 +257,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   const [editTemp, setEditTemp] = useState('0.35');
   const [savingPrompt, setSavingPrompt] = useState(false);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesScrollerRef = useRef<HTMLDivElement>(null);
   const skipFetchSessionRef = useRef<string | null>(null);
 
   const loadWorkspaceData = useCallback(async () => {
@@ -318,7 +318,11 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   }, [activeSessionId, cloudBaseUrl, authToken, modes, onToast]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = messagesScrollerRef.current;
+    if (!el) return;
+    requestAnimationFrame(() => {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    });
   }, [messages.length, sending]);
 
   const currentMode = modes.find((m) => m.id === activeModeId) || modes[0];
@@ -501,13 +505,15 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
   const isEmptyState = !activeSessionId && messages.length === 0;
 
   return (
-    <div style={{ flex: 1, minWidth: 0, display: 'flex', height: '100%', overflow: 'hidden', background: 'var(--paper-canvas)' }}>
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, width: '100%', display: 'flex', height: '100%', overflow: 'hidden', background: 'var(--paper-canvas)' }}>
       {/* Left Collapsible History Sidebar */}
       {sidebarOpen && (
         <aside
           style={{
             width: 272,
             flexShrink: 0,
+            minHeight: 0,
+            overflow: 'hidden',
             borderRight: '1px solid var(--hairline)',
             background: 'var(--paper-elevated)',
             display: 'flex',
@@ -682,7 +688,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
       )}
 
       {/* Main Q&A Canvas */}
-      <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      <main style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {/* Top Context Bar: Mode Chips + Channel 3 Model Selector (Blue Area) */}
         <div
           style={{
@@ -823,7 +829,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
           </div>
         ) : (
           <>
-            <div className="scroller" style={{ flex: 1, padding: '20px 28px' }}>
+            <div ref={messagesScrollerRef} className="scroller" style={{ flex: 1, minHeight: 0, padding: '20px 28px' }}>
               <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
                 {loadingMessages ? (
                   <div style={{ textAlign: 'center', padding: 40, color: 'var(--ink-muted)' }}>
@@ -881,6 +887,28 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                               className="card"
                               style={{ padding: '18px 22px', background: 'var(--paper-elevated)' }}
                             >
+                              {msg.search_queries && msg.search_queries.length > 0 && (
+                                <div
+                                  style={{
+                                    marginBottom: 12,
+                                    padding: '7px 11px',
+                                    borderRadius: 9,
+                                    background: 'var(--cobalt-soft)',
+                                    color: 'var(--cobalt)',
+                                    fontSize: 12,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <Globe size={13} />
+                                  <span>
+                                    已实时联网检索（{msg.sources?.length || 0} 篇网页）：
+                                    <strong>{msg.search_queries.join(' / ')}</strong>
+                                  </span>
+                                </div>
+                              )}
                               {msg.content && <MathBlock content={msg.content} fontSizePx={15} />}
                               {msg.sources && msg.sources.length > 0 && (
                                 <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
@@ -925,7 +953,6 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                     <span>{enableWebSearch ? '正在联网检索并等待模型回答…' : '正在等待模型回答…'}</span>
                   </div>
                 )}
-                <div ref={messagesEndRef} />
               </div>
             </div>
 

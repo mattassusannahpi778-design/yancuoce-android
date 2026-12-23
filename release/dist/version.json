@@ -1,16 +1,17 @@
 {
-    "versionCode":  15,
-    "versionName":  "1.0.14",
+    "versionCode":  16,
+    "versionName":  "1.0.15",
     "releaseDate":  "2026-12-23",
     "mandatory":  false,
     "changelog":  [
-                      "升级 Tavily 联网搜索为智能多查询拆解 + 并行 advanced 深搜，显著提升复合问题与英文榜单命中率",
-                      "彻底修复安卓软键盘弹出时遮挡底部输入框的问题（imePadding + 自动收起悬浮栏）",
-                      "修复发送消息后模型思考期间看不到自己气泡的竞态 Bug（全端 0ms 瞬显）",
-                      "升级安卓问答 Markdown 标题、列表、引用与表格原生排版渲染"
+                      "彻底修复电脑端 AI 问答发送消息后页面向上飘逸无法回滚及「按题型分类」右侧空白问题",
+                      "全端真题选择题升级为可点击选项卡片，支持即时判题高亮与快捷键作答",
+                      "手机端 AI 问答新增相册上传图片与对话气泡回显，并在回复顶部透传实时联网检索词明细",
+                      "升级 Tavily 联网检索为双语多查询 advanced 深搜（含 AA 榜英文官方榜单词自动扩展）",
+                      "平板端全面适配电脑级左侧导航与左右分栏，新增触屏/手写笔多页草稿纸（画笔/荧光笔/橡皮/缩放平移/拖拽调宽）"
                   ],
-    "sha256":  "b11a7eecc7565e04b0cb690ad3cdf4be49a0ed393302240b82fc48d806034db8",
-    "fileSizeBytes":  13409560,
+    "sha256":  "6eb3ef6c2934fd8241a53037c3a79da76689f043072a4a580023157d5b118e68",
+    "fileSizeBytes":  13458712,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

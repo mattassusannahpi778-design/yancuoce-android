@@ -14,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,10 +86,17 @@ fun LatexMathView(
     )
 }
 
+fun extractChoiceAnswerLetter(answerLatex: String): String? {
+    if (answerLatex.isBlank()) return null
+    val cleaned = answerLatex.replace("$", "").trim()
+    val match = Regex("""(?:^|[\s（(\[：:])([A-Da-d])(?:$|[\s）)\].,，。;；])""").find(cleaned)
+    return match?.groupValues?.get(1)?.uppercase()
+}
+
 /**
- * Editorial card-styled multiple-choice options renderer (`(A)` .. `(D)`).
- * Renders all options inside ONE crisp KaTeX WebView with clean flex cards, letter badges,
- * generous spacing, and exact dynamic height — zero squishing or crowding.
+ * Interactive editorial multiple-choice options renderer (`(A)` .. `(D)`).
+ * Tapping any option selects & grades it immediately with crisp jade/vermilion feedback,
+ * while rendering math cleanly via offline KaTeX inside each option card.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -96,58 +104,84 @@ fun LatexOptionsView(
     options: List<String>,
     modifier: Modifier = Modifier,
     fontSizePx: Int = 15,
+    selectedLetter: String? = null,
+    correctLetter: String? = null,
+    revealResult: Boolean = false,
+    onSelect: ((String) -> Unit)? = null,
 ) {
     if (options.isEmpty()) return
     val palette = LocalEditorialColors.current
-    val textHex = remember(palette.inkPrimary) {
-        String.format("#%06X", 0xFFFFFF and palette.inkPrimary.toArgb())
-    }
-    val accentHex = remember(palette.prussianCobalt) {
-        String.format("#%06X", 0xFFFFFF and palette.prussianCobalt.toArgb())
-    }
-    val codeBgHex = remember(palette.paperRecessed) {
-        String.format("#%06X", 0xFFFFFF and palette.paperRecessed.toArgb())
-    }
-    val borderHex = remember(palette.hairline) {
-        String.format("#%06X", 0xFFFFFF and palette.hairline.toArgb())
-    }
-
-    val html = remember(options, textHex, accentHex, codeBgHex, borderHex, fontSizePx) {
-        val cardsHtml = options.mapIndexed { idx, rawOpt ->
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEachIndexed { idx, rawOpt ->
             val fallbackLetter = ('A' + idx).toString()
             val trimmed = rawOpt.trim()
             val match = Regex("""^[\(（]?\s*([A-Da-d])\s*[\)）\.、．]?\s*(.*)$""", RegexOption.DOT_MATCHES_ALL)
                 .find(trimmed)
-            val letter = match?.groupValues?.get(1)?.uppercase() ?: fallbackLetter
+            val letter = (match?.groupValues?.get(1) ?: fallbackLetter).uppercase()
             val bodyRaw = match?.groupValues?.get(2)?.trim().takeIf { !it.isNullOrBlank() } ?: trimmed
-            val normalized = normalizeLatexForKatex(bodyRaw)
-            val escaped = escapeHtmlKeepingMath(normalized)
-            """
-            <div class="opt-card">
-              <span class="opt-badge">$letter</span>
-              <div class="opt-body">$escaped</div>
-            </div>
-            """.trimIndent()
-        }.joinToString("\n")
 
-        buildKatexHtml(
-            bodyHtml = """<div id="math-root" class="opt-list">$cardsHtml</div>""",
-            textHex = textHex,
-            accentHex = accentHex,
-            codeBgHex = codeBgHex,
-            cardBgHex = codeBgHex,
-            borderHex = borderHex,
-            fontSizePx = fontSizePx,
-            maxHeightPx = null,
-        )
+            val isSelected = selectedLetter?.uppercase() == letter
+            val isCorrect = correctLetter?.uppercase() == letter
+            val showGraded = revealResult && correctLetter != null
+
+            val bgColor = when {
+                showGraded && isCorrect -> palette.jadeSoft
+                showGraded && isSelected && !isCorrect -> palette.sealVermilionSoft
+                isSelected -> palette.prussianCobaltSoft
+                else -> palette.paperRecessed
+            }
+            val borderColor = when {
+                showGraded && isCorrect -> palette.jadeMastery
+                showGraded && isSelected && !isCorrect -> palette.sealVermilion
+                isSelected -> palette.prussianCobalt
+                else -> palette.hairline
+            }
+            val badgeBg = when {
+                showGraded && isCorrect -> palette.jadeMastery
+                showGraded && isSelected && !isCorrect -> palette.sealVermilion
+                isSelected -> palette.prussianCobalt
+                else -> palette.prussianCobalt
+            }
+
+            androidx.compose.material3.Surface(
+                onClick = { onSelect?.invoke(letter) },
+                enabled = onSelect != null,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                color = bgColor,
+                border = androidx.compose.foundation.BorderStroke(
+                    width = if (isSelected || (showGraded && isCorrect)) 1.5.dp else 1.dp,
+                    color = borderColor,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                ) {
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                        color = badgeBg,
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = letter,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {
+                        LatexMathView(content = bodyRaw, fontSizePx = fontSizePx)
+                    }
+                }
+            }
+        }
     }
-
-    LatexWebViewHost(
-        html = html,
-        initialHeightDp = (options.size * 54).coerceAtLeast(120),
-        maxHeightDp = null,
-        modifier = modifier,
-    )
 }
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")

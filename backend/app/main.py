@@ -2105,6 +2105,12 @@ def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
             sources = []
     except Exception:
         sources = []
+    try:
+        search_queries = json.loads(m.search_queries_json or "[]")
+        if not isinstance(search_queries, list):
+            search_queries = []
+    except Exception:
+        search_queries = []
     return {
         "id": m.id,
         "session_id": m.session_id,
@@ -2115,6 +2121,7 @@ def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
         "persona_name": m.persona_name or "",
         "model_used": m.model_used or "",
         "sources": sources,
+        "search_queries": search_queries,
         "created_at": _iso(m.created_at),
     }
 
@@ -2426,6 +2433,7 @@ async def send_chat_message(
         persona_name=persona.name if persona else "AI 助教",
         model_used=ai_res.get("model_used", ""),
         sources_json=json.dumps(ai_res.get("sources") or [], ensure_ascii=False),
+        search_queries_json=json.dumps(ai_res.get("search_queries") or [], ensure_ascii=False),
         created_at=now_a,
     )
     db.add(ai_msg)

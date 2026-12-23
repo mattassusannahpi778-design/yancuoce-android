@@ -274,6 +274,7 @@ export interface ChatMessage {
   persona_name?: string;
   model_used?: string;
   sources?: ChatSource[];
+  search_queries?: string[];
   created_at?: string | null;
 }
 

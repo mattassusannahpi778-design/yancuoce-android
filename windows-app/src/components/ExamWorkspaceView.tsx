@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { CollectMistakeResponse, ExamPaper, ExamQuestion, MistakeItem } from '../types';
 import { resolveServerUrl } from '../lib/api';
-import { MathBlock, OptionsGrid } from './MathBlock';
+import { extractChoiceAnswerLetter, MathBlock, OptionsGrid } from './MathBlock';
 import { ModalDialog } from './ModalDialog';
 
 interface ExamWorkspaceViewProps {
@@ -64,6 +64,7 @@ export const ExamWorkspaceView: React.FC<ExamWorkspaceViewProps> = ({
   const [questionIndex, setQuestionIndex] = useState(0);
 
   const [showAnswer, setShowAnswer] = useState(false);
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const [wrongNote, setWrongNote] = useState('');
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
 
@@ -161,14 +162,19 @@ export const ExamWorkspaceView: React.FC<ExamWorkspaceViewProps> = ({
 
   const safeIndex = Math.min(questionIndex, Math.max(0, activeSequence.length - 1));
   const currentPair = activeSequence[safeIndex] || null;
+  const correctChoiceLetter = useMemo(
+    () => (currentPair ? extractChoiceAnswerLetter(currentPair.question.answer_latex) : null),
+    [currentPair]
+  );
 
-  // Reset answer reveal when changing question
+  // Reset answer reveal & choice selection when changing question
   useEffect(() => {
     setShowAnswer(false);
+    setSelectedChoice(null);
     setWrongNote('');
   }, [currentPair?.question.id]);
 
-  // Desktop keyboard shortcuts: Left/Right arrow switch question, Space reveals answer
+  // Desktop keyboard shortcuts: Left/Right arrow switch question, Space reveals answer, A/B/C/D pick choice
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -184,11 +190,22 @@ export const ExamWorkspaceView: React.FC<ExamWorkspaceViewProps> = ({
       } else if (e.key === ' ') {
         e.preventDefault();
         setShowAnswer((v) => !v);
+      } else if (
+        currentPair &&
+        currentPair.question.options.length > 0 &&
+        ['a', 'b', 'c', 'd'].includes(e.key.toLowerCase()) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        const picked = e.key.toUpperCase();
+        setSelectedChoice(picked);
+        setShowAnswer(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [safeIndex, activeSequence.length, showImportModal, zoomImageUrl]);
+  }, [safeIndex, activeSequence.length, showImportModal, zoomImageUrl, currentPair]);
 
   const collectedQuestionIds = useMemo(
     () => new Set(mistakes.filter((m) => !m.deleted && m.source_question_id).map((m) => m.source_question_id!)),
@@ -636,7 +653,48 @@ export const ExamWorkspaceView: React.FC<ExamWorkspaceViewProps> = ({
                   </div>
                 )}
 
-                <OptionsGrid options={currentPair.question.options} />
+                <OptionsGrid
+                  options={currentPair.question.options}
+                  selectedLetter={selectedChoice}
+                  correctLetter={correctChoiceLetter}
+                  revealResult={Boolean(selectedChoice) || showAnswer}
+                  onSelect={(letter) => {
+                    setSelectedChoice(letter);
+                    setShowAnswer(true);
+                  }}
+                />
+
+                {selectedChoice && correctChoiceLetter && (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      padding: '10px 14px',
+                      borderRadius: 10,
+                      border: `1px solid ${selectedChoice === correctChoiceLetter ? 'var(--jade)' : 'var(--seal-vermilion)'}`,
+                      background: selectedChoice === correctChoiceLetter ? 'var(--jade-soft)' : 'var(--seal-vermilion-soft)',
+                      color: selectedChoice === correctChoiceLetter ? 'var(--jade)' : 'var(--seal-vermilion)',
+                      fontSize: 13.5,
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <span>
+                      {selectedChoice === correctChoiceLetter
+                        ? `✓ 回答正确！所选 (${selectedChoice}) 与标准答案一致`
+                        : `✗ 你选择了 (${selectedChoice})，正确答案为 (${correctChoiceLetter}) — 建议在右侧收藏入错题本`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setSelectedChoice(null)}
+                    >
+                      重选
+                    </button>
+                  </div>
+                )}
               </article>
 
               {/* Recurrence Alert Banner right beneath stem if just collected */}

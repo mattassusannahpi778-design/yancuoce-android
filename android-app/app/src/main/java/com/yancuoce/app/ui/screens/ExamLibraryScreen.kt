@@ -5,12 +5,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -44,16 +49,20 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -62,7 +71,10 @@ import com.yancuoce.app.data.local.ExamQuestionEntity
 import com.yancuoce.app.data.local.MistakeEntity
 import com.yancuoce.app.ui.components.LatexMathView
 import com.yancuoce.app.ui.components.LatexOptionsView
+import com.yancuoce.app.ui.components.ScratchpadNotebookState
+import com.yancuoce.app.ui.components.ScratchpadPanel
 import com.yancuoce.app.ui.components.SealStampCollectButton
+import com.yancuoce.app.ui.components.extractChoiceAnswerLetter
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 import kotlinx.serialization.json.Json
 
@@ -88,58 +100,9 @@ fun ExamLibraryScreen(
     var pendingDeleteExam by remember { mutableStateOf<ExamPaperEntity?>(null) }
 
     val examsById = remember(exams) { exams.associateBy { it.id } }
-
-    val activePatternDeck = selectedPatternDeck
-    if (activePatternDeck != null) {
-        val (deckTitle, deckQuestions) = activePatternDeck
-        val virtualPaper = remember(deckTitle) {
-            ExamPaperEntity(
-                id = "pattern-deck",
-                title = deckTitle,
-                subject = "考研数学二",
-                year = 2026,
-                examType = "题型专题",
-                description = "",
-            )
-        }
-        ExamPracticeView(
-            exam = virtualPaper,
-            questions = deckQuestions,
-            examsById = examsById,
-            cloudBaseUrl = cloudBaseUrl,
-            collectedQuestionIds = remember(collectedMistakes) {
-                collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
-            },
-            isCollecting = isCollecting,
-            onBack = { selectedPatternDeck = null },
-            onCollect = { q, note ->
-                val realExam = examsById[q.examId] ?: virtualPaper
-                onCollectQuestion(q, realExam, note)
-            },
-        )
-        return
+    val collectedIds = remember(collectedMistakes) {
+        collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
     }
-
-    val activeExam = selectedExam
-    if (activeExam != null) {
-        val questions = remember(allQuestions, activeExam.id) {
-            allQuestions.filter { it.examId == activeExam.id }.sortedBy { it.orderNum }
-        }
-        ExamPracticeView(
-            exam = activeExam,
-            questions = questions,
-            examsById = examsById,
-            cloudBaseUrl = cloudBaseUrl,
-            collectedQuestionIds = remember(collectedMistakes) {
-                collectedMistakes.mapNotNull { it.sourceQuestionId }.toSet()
-            },
-            isCollecting = isCollecting,
-            onBack = { selectedExam = null },
-            onCollect = { q, note -> onCollectQuestion(q, activeExam, note) },
-        )
-        return
-    }
-
     val subjects = remember(exams) { listOf("全部") + exams.map { it.subject }.distinct() }
     val filteredExams = remember(exams, subjectFilter) {
         if (subjectFilter == "全部") exams else exams.filter { it.subject == subjectFilter }
@@ -166,13 +129,86 @@ fun ExamLibraryScreen(
             .sortedByDescending { it.second.size }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.paperCanvas),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isTablet = maxWidth >= 680.dp
+
+        // Phone navigation pushes practice screen full-width; Tablet keeps desktop split-pane!
+        if (!isTablet) {
+            val activePatternDeck = selectedPatternDeck
+            if (activePatternDeck != null) {
+                val (deckTitle, deckQuestions) = activePatternDeck
+                val virtualPaper = remember(deckTitle) {
+                    ExamPaperEntity(
+                        id = "pattern-deck",
+                        title = deckTitle,
+                        subject = "考研数学二",
+                        year = 2026,
+                        examType = "题型专题",
+                        description = "",
+                    )
+                }
+                ExamPracticeView(
+                    exam = virtualPaper,
+                    questions = deckQuestions,
+                    examsById = examsById,
+                    cloudBaseUrl = cloudBaseUrl,
+                    collectedQuestionIds = collectedIds,
+                    isCollecting = isCollecting,
+                    showBackButton = true,
+                    onBack = { selectedPatternDeck = null },
+                    onCollect = { q, note ->
+                        val realExam = examsById[q.examId] ?: virtualPaper
+                        onCollectQuestion(q, realExam, note)
+                    },
+                )
+                return@BoxWithConstraints
+            }
+
+            val activeExam = selectedExam
+            if (activeExam != null) {
+                val questions = remember(allQuestions, activeExam.id) {
+                    allQuestions.filter { it.examId == activeExam.id }.sortedBy { it.orderNum }
+                }
+                ExamPracticeView(
+                    exam = activeExam,
+                    questions = questions,
+                    examsById = examsById,
+                    cloudBaseUrl = cloudBaseUrl,
+                    collectedQuestionIds = collectedIds,
+                    isCollecting = isCollecting,
+                    showBackButton = true,
+                    onBack = { selectedExam = null },
+                    onCollect = { q, note -> onCollectQuestion(q, activeExam, note) },
+                )
+                return@BoxWithConstraints
+            }
+        }
+
+        // Tablet auto-selects first exam so right pane is immediately ready like Windows desktop!
+        val tabletActivePattern = if (isTablet && browseMode == 1) {
+            selectedPatternDeck ?: patternGroups.firstOrNull()?.let { (k, qs) ->
+                "${k.third}（共${qs.size}题）" to qs
+            }
+        } else null
+        val tabletActiveExam = if (isTablet && browseMode == 0) {
+            selectedExam ?: filteredExams.firstOrNull()
+        } else null
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = if (isTablet) {
+                    Modifier
+                        .width(310.dp)
+                        .fillMaxHeight()
+                        .background(palette.paperElevated)
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .background(palette.paperCanvas)
+                },
+                contentPadding = PaddingValues(horizontal = if (isTablet) 14.dp else 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -460,7 +496,65 @@ fun ExamLibraryScreen(
                 }
             }
         }
-    }
+            } // end LazyColumn
+
+            if (isTablet) {
+                VerticalDivider(color = palette.hairline)
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    if (browseMode == 1 && tabletActivePattern != null) {
+                        val (deckTitle, deckQuestions) = tabletActivePattern
+                        val virtualPaper = remember(deckTitle) {
+                            ExamPaperEntity(
+                                id = "pattern-deck",
+                                title = deckTitle,
+                                subject = "考研数学二",
+                                year = 2026,
+                                examType = "题型专题",
+                                description = "",
+                            )
+                        }
+                        key(deckTitle) {
+                            ExamPracticeView(
+                                exam = virtualPaper,
+                                questions = deckQuestions,
+                                examsById = examsById,
+                                cloudBaseUrl = cloudBaseUrl,
+                                collectedQuestionIds = collectedIds,
+                                isCollecting = isCollecting,
+                                showBackButton = false,
+                                onBack = { selectedPatternDeck = null },
+                                onCollect = { q, note ->
+                                    val realExam = examsById[q.examId] ?: virtualPaper
+                                    onCollectQuestion(q, realExam, note)
+                                },
+                            )
+                        }
+                    } else if (tabletActiveExam != null) {
+                        val questions = remember(allQuestions, tabletActiveExam.id) {
+                            allQuestions.filter { it.examId == tabletActiveExam.id }.sortedBy { it.orderNum }
+                        }
+                        key(tabletActiveExam.id) {
+                            ExamPracticeView(
+                                exam = tabletActiveExam,
+                                questions = questions,
+                                examsById = examsById,
+                                cloudBaseUrl = cloudBaseUrl,
+                                collectedQuestionIds = collectedIds,
+                                isCollecting = isCollecting,
+                                showBackButton = false,
+                                onBack = { selectedExam = null },
+                                onCollect = { q, note -> onCollectQuestion(q, tabletActiveExam, note) },
+                            )
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("请在左侧选择一份真题卷或题型分类开始演练", color = palette.inkMuted)
+                        }
+                    }
+                }
+            }
+        } // end Row
+    } // end BoxWithConstraints
 
     if (showImportDialog && isAdmin) {
         ImportExamMarkdownDialog(
@@ -502,17 +596,32 @@ private fun ExamPracticeView(
     cloudBaseUrl: String = "",
     collectedQuestionIds: Set<String>,
     isCollecting: Boolean,
+    showBackButton: Boolean = true,
     onBack: () -> Unit,
     onCollect: (ExamQuestionEntity, String) -> Unit,
 ) {
     val palette = LocalEditorialColors.current
     var currentIndex by remember { mutableIntStateOf(0) }
+    var selectedChoice by remember(currentIndex) { mutableStateOf<String?>(null) }
     var showSolution by remember(currentIndex) { mutableStateOf(false) }
     var wrongNote by remember(currentIndex) { mutableStateOf("") }
     var zoomImageUrl by remember { mutableStateOf<String?>(null) }
 
-    // Intercept system edge-swipe / back button so it cleanly returns to the exam list instead of exiting the app
-    BackHandler(onBack = onBack)
+    // Interactive Touch & Stylus Scratchpad state (persists pages across questions while practicing!)
+    var showScratchpad by remember { mutableStateOf(false) }
+    var scratchpadFullscreen by remember { mutableStateOf(false) }
+    var scratchpadSplitWeight by remember { mutableFloatStateOf(0.46f) }
+    val scratchpadNotebook = remember { ScratchpadNotebookState() }
+
+    // Intercept system edge-swipe / back button cleanly
+    BackHandler(enabled = showBackButton || showScratchpad) {
+        if (showScratchpad) {
+            showScratchpad = false
+            scratchpadFullscreen = false
+        } else {
+            onBack()
+        }
+    }
 
     val question = questions.getOrNull(currentIndex)
     val options = remember(question?.optionsJson) {
@@ -520,13 +629,16 @@ private fun ExamPracticeView(
             Json.decodeFromString<List<String>>(question?.optionsJson ?: "[]")
         }.getOrDefault(emptyList())
     }
+    val correctChoiceLetter = remember(question?.answerLatex) {
+        extractChoiceAnswerLetter(question?.answerLatex.orEmpty())
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.paperCanvas),
     ) {
-        // Editorial Practice Top Bar
+        // Editorial Practice Top Bar with Scratchpad Toggle
         Surface(
             color = palette.paperElevated,
             border = BorderStroke(1.dp, palette.hairline),
@@ -536,9 +648,14 @@ private fun ExamPracticeView(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回真题列表", tint = palette.inkPrimary)
+                if (showBackButton) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回真题列表", tint = palette.inkPrimary)
+                    }
+                } else {
+                    Spacer(Modifier.width(8.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(exam.title, style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary, maxLines = 1)
@@ -547,6 +664,33 @@ private fun ExamPracticeView(
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.inkSecondary,
                     )
+                }
+
+                // Touch / Stylus Scratchpad Toggle Pill
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (showScratchpad) palette.prussianCobalt else palette.prussianCobaltSoft,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { showScratchpad = !showScratchpad },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Draw,
+                            contentDescription = "草稿纸",
+                            tint = if (showScratchpad) Color.White else palette.prussianCobalt,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (showScratchpad) "收起草稿" else "草稿纸",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (showScratchpad) Color.White else palette.prussianCobalt,
+                        )
+                    }
                 }
             }
         }
@@ -558,13 +702,14 @@ private fun ExamPracticeView(
             return
         }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        @Composable
+        fun QuestionContentColumn(modifier: Modifier = Modifier) {
+            Column(
+                modifier = modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             // Question Strip Switcher
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(questions.indices.toList()) { idx ->
@@ -660,7 +805,47 @@ private fun ExamPracticeView(
                             LatexOptionsView(
                                 options = options,
                                 fontSizePx = 15,
+                                selectedLetter = selectedChoice,
+                                correctLetter = correctChoiceLetter,
+                                revealResult = selectedChoice != null || showSolution,
+                                onSelect = { picked ->
+                                    selectedChoice = picked
+                                    showSolution = true
+                                },
                             )
+                        }
+                        if (selectedChoice != null && correctChoiceLetter != null) {
+                            val isRight = selectedChoice == correctChoiceLetter
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isRight) palette.jadeSoft else palette.sealVermilionSoft,
+                                border = BorderStroke(1.dp, if (isRight) palette.jadeMastery else palette.sealVermilion),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (isRight) {
+                                            "✓ 回答正确！所选 ($selectedChoice) 与答案一致"
+                                        } else {
+                                            "✗ 你选了 ($selectedChoice)，正确答案是 ($correctChoiceLetter)"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isRight) palette.jadeMastery else palette.sealVermilion,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { selectedChoice = null },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("重选", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -777,6 +962,108 @@ private fun ExamPracticeView(
                 ) {
                     Text("下一题")
                 }
+            }
+            } // end QuestionContentColumn
+        }
+
+        // Responsive Split-Pane or Overlay Scratchpad (supports dragging divider to resize!)
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val wideForSideScratchpad = maxWidth >= 600.dp
+            if (showScratchpad && scratchpadFullscreen) {
+                ScratchpadPanel(
+                    notebook = scratchpadNotebook,
+                    isFullscreen = true,
+                    onToggleFullscreen = { scratchpadFullscreen = false },
+                    onClose = {
+                        showScratchpad = false
+                        scratchpadFullscreen = false
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (showScratchpad && wideForSideScratchpad) {
+                // Tablet Side-by-Side Resizable Split: Question Left + Draggable Handle + Scratchpad Right!
+                val totalPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    QuestionContentColumn(
+                        modifier = Modifier
+                            .weight((1f - scratchpadSplitWeight).coerceIn(0.28f, 0.72f))
+                            .fillMaxHeight(),
+                    )
+                    // Draggable vertical resize handle
+                    Box(
+                        modifier = Modifier
+                            .width(14.dp)
+                            .fillMaxHeight()
+                            .background(palette.paperRecessed)
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures { _, dragAmount ->
+                                    scratchpadSplitWeight = (scratchpadSplitWeight - dragAmount / totalPx).coerceIn(0.28f, 0.72f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.inkMuted.copy(alpha = 0.5f)),
+                        )
+                    }
+                    ScratchpadPanel(
+                        notebook = scratchpadNotebook,
+                        isFullscreen = false,
+                        onToggleFullscreen = { scratchpadFullscreen = true },
+                        onClose = { showScratchpad = false },
+                        modifier = Modifier
+                            .weight(scratchpadSplitWeight.coerceIn(0.28f, 0.72f))
+                            .fillMaxHeight()
+                            .padding(8.dp),
+                    )
+                }
+            } else if (showScratchpad) {
+                // Phone Top/Bottom Resizable Split: Question Top + Draggable Handle + Scratchpad Bottom!
+                val totalPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    QuestionContentColumn(
+                        modifier = Modifier
+                            .weight((1f - scratchpadSplitWeight).coerceIn(0.25f, 0.75f))
+                            .fillMaxWidth(),
+                    )
+                    // Draggable horizontal resize handle
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(16.dp)
+                            .background(palette.paperRecessed)
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures { _, dragAmount ->
+                                    scratchpadSplitWeight = (scratchpadSplitWeight - dragAmount / totalPx).coerceIn(0.28f, 0.75f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.inkMuted.copy(alpha = 0.5f)),
+                        )
+                    }
+                    ScratchpadPanel(
+                        notebook = scratchpadNotebook,
+                        isFullscreen = false,
+                        onToggleFullscreen = { scratchpadFullscreen = true },
+                        onClose = { showScratchpad = false },
+                        modifier = Modifier
+                            .weight(scratchpadSplitWeight.coerceIn(0.28f, 0.75f))
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            } else {
+                QuestionContentColumn(modifier = Modifier.fillMaxSize())
             }
         }
     }

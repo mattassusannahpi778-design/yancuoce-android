@@ -1025,12 +1025,13 @@ async def plan_web_search_queries(
                 {
                     "role": "system",
                     "content": (
-                        f"你是搜索引擎查询词拆解器。当前日期：{today_str}。\n"
-                        "将用户问题拆解为 1 到 3 条精准、无废话的搜索关键词（去掉「联网搜索」「请告诉我」等指令词）。\n"
+                        f"你是高精度多语种搜索引擎拆词器。当前日期：{today_str}。\n"
+                        "将用户问题拆解为 2 到 3 条精准、互补的搜索关键词（去掉「联网搜索」「请告诉我」等口语指令）。\n"
                         "规则：\n"
-                        "1. 如果问题包含多个独立子问题（例如问 A 又问 B），必须拆分成多条独立查询，每条聚焦一个主题；\n"
-                        "2. 涉及全球榜单/AI模型/科技缩写时，补全标准英文或中英混合检索词（例如「AA榜」→「Artificial Analysis Intelligence Index China LLM leaderboard scores」，并带上最新年份）；\n"
-                        "3. 严格只输出 JSON：{\"queries\": [\"query1\", \"query2\"]}"
+                        "1. 多子问题必须拆开成独立查询，确保每个子问题至少有 1 条专属关键词；\n"
+                        "2. 涉及国际 AI 榜单、模型发布或缩写（如「AA榜」= Artificial Analysis Intelligence Index、「Kimi」= Moonshot AI Kimi），"
+                        "必须至少给出 1 条精准英文检索词（例如 `Artificial Analysis Intelligence Index leaderboard Chinese models score 2026`）以命中官方英文榜单页面；\n"
+                        "3. 严格只输出 JSON：{\"queries\": [\"query1\", \"query2\", \"query3\"]}"
                     ),
                 },
                 {"role": "user", "content": cleaned[:600]},
@@ -1046,6 +1047,9 @@ async def plan_web_search_queries(
             )
             parsed = _extract_json_block(raw)
             qs = [str(q).strip()[:200] for q in (parsed.get("queries") or []) if str(q).strip()]
+            # Guarantee English official leaderboard query if user mentions AA榜 and planner forgot
+            if re.search(r"AA榜|Artificial\s*Analysis", cleaned, re.I) and not any("artificial analysis" in q.lower() for q in qs):
+                qs.append(f"Artificial Analysis Intelligence Index leaderboard China models score {today_str[:4]}")
             if qs:
                 return list(dict.fromkeys(qs))[:3]
         except Exception:
@@ -1056,38 +1060,46 @@ async def plan_web_search_queries(
     expanded: list[str] = []
     for p in parts[:3]:
         if re.search(r"AA榜|Artificial\s*Analysis", p, re.I):
-            expanded.append(f"Artificial Analysis Intelligence Index China LLM leaderboard top models score {today_str[:4]}")
-        expanded.append(p[:180])
+            expanded.append(f"Artificial Analysis Intelligence Index leaderboard China LLM models score {today_str[:4]}")
+            expanded.append(f"Artificial Analysis AA榜 中国大模型排名 分数 {today_str[:4]}")
+        else:
+            expanded.append(p[:180])
     return list(dict.fromkeys(expanded))[:3] or [cleaned[:200]]
 
 
 async def tavily_web_search(
     query: str,
     api_key: str,
-    max_results: int = 5,
+    max_results: int = 6,
     search_depth: str = "advanced",
 ) -> tuple[list[dict[str, str]], str]:
     """
     Execute real-time web search via Tavily Search API (`POST https://api.tavily.com/search`).
-    Uses `search_depth="advanced"` + `include_answer=True` for high-precision tables, rankings & latest releases.
+    Uses `search_depth="advanced"`, `chunks_per_source=3`, and `include_answer="advanced"`
+    for deep multi-chunk retrieval of rankings, scores & latest releases.
     """
     clean_q = (query or "").strip()
     clean_key = (api_key or "").strip()
     if not clean_q or not clean_key:
         return [], ""
-    payload = {
+    payload: dict[str, Any] = {
         "api_key": clean_key,
         "query": clean_q[:380],
         "search_depth": search_depth,
+        "chunks_per_source": 3,
         "max_results": max(1, min(8, int(max_results))),
-        "include_answer": True,
+        "include_answer": "advanced",
         "include_raw_content": False,
     }
-    async with httpx.AsyncClient(timeout=22.0) as client:
+    async with httpx.AsyncClient(timeout=25.0) as client:
         resp = await client.post("https://api.tavily.com/search", json=payload)
+        if resp.status_code in (400, 422):
+            payload.pop("chunks_per_source", None)
+            payload["include_answer"] = True
+            resp = await client.post("https://api.tavily.com/search", json=payload)
         resp.raise_for_status()
         data = resp.json()
-        answer_text = str(data.get("answer") or "").strip()[:700]
+        answer_text = str(data.get("answer") or "").strip()[:1100]
         out: list[dict[str, str]] = []
         for item in data.get("results") or []:
             if not isinstance(item, dict):
@@ -1100,7 +1112,7 @@ async def tavily_web_search(
                 out.append({
                     "title": title or url,
                     "url": url,
-                    "snippet": content[:900],
+                    "snippet": content[:1400],
                     "score": score,
                 })
         return out, answer_text
@@ -1278,5 +1290,6 @@ async def chat_with_persona(
             "model_used": model or "offline",
             "thinking_level_used": thinking_level,
             "sources": [],
+            "search_queries": search_queries,
             "used_live_llm": False,
         }

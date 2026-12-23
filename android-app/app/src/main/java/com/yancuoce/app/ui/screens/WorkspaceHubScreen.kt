@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Tune
@@ -37,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.yancuoce.app.data.local.ExamPaperEntity
 import com.yancuoce.app.data.local.ExamQuestionEntity
@@ -56,9 +62,9 @@ import com.yancuoce.app.network.CloudApiClient
 import com.yancuoce.app.ui.theme.LocalEditorialColors
 
 /**
- * Page 2 (Tab 2) — Clean, Decluttered Functional Workspace.
- * Quiet top header + silky 3-segment capsule (真题 / 录题 / 图谱) + minimal top-right Settings & Theme icons.
- * Zero visual clutter, zero redundant banner cards.
+ * Page 2 (Tab 2) — Adaptive Functional Workspace:
+ *  - Phone (< 720.dp): Quiet top header + silky 4-segment capsule (真题 / 录题 / 图谱 / 问答)
+ *  - Tablet / Large Screen (>= 720.dp): Desktop-class left navigation rail matching Windows client!
  */
 @Composable
 fun WorkspaceHubScreen(
@@ -86,133 +92,13 @@ fun WorkspaceHubScreen(
     var activeSegment by rememberSaveable { mutableIntStateOf(0) } // 0=真题, 1=录题, 2=图谱, 3=问答
     val segments = listOf("真题", "录题", "图谱", "问答")
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.paperCanvas),
-    ) {
-        // Ultra-clean top bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text(
-                    text = "工作台",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = palette.inkPrimary,
-                )
-                Text(
-                    text = if (settings.isAdmin) "管理员 · ${settings.displayName}" else settings.displayName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.inkMuted,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                IconButton(
-                    onClick = onToggleTheme,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(palette.paperElevated),
-                ) {
-                    Icon(
-                        imageVector = if (palette.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                        contentDescription = "切换主题",
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(palette.paperElevated),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = "系统与模型设置",
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        // Silky sliding 3-segment selector (quiet monochrome, zero noise)
-        Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = palette.paperRecessed,
-                border = BorderStroke(1.dp, palette.hairline),
-            ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(3.dp),
-                ) {
-                    val segWidth = maxWidth / segments.size
-                    val offsetX by animateDpAsState(
-                        targetValue = segWidth * activeSegment,
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                        label = "seg_slide",
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .offset(x = offsetX)
-                            .width(segWidth)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(palette.paperElevated),
-                    )
-
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        segments.forEachIndexed { idx, label ->
-                            val selected = idx == activeSegment
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { activeSegment = idx },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (idx == 2 && mistakes.isNotEmpty()) "$label (${mistakes.size})" else label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) palette.inkPrimary else palette.inkSecondary,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = palette.hairline.copy(alpha = 0.7f))
-
-        // Clean cross-fade between the 3 focused tools
+    @Composable
+    fun WorkspaceContent(modifier: Modifier = Modifier) {
         AnimatedContent(
             targetState = activeSegment,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "workspace_segment",
-            modifier = Modifier.weight(1f),
+            modifier = modifier,
         ) { seg ->
             when (seg) {
                 0 -> ExamLibraryScreen(
@@ -247,6 +133,228 @@ fun WorkspaceHubScreen(
                     settings = settings,
                     api = api,
                 )
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.paperCanvas),
+    ) {
+        val isTablet = maxWidth >= 720.dp
+
+        if (isTablet) {
+            // Desktop-Class Left Navigation Rail for Android Tablets!
+            Row(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .width(76.dp)
+                        .fillMaxHeight()
+                        .background(palette.paperElevated)
+                        .padding(vertical = 14.dp, horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val railItems = listOf<Pair<String, ImageVector>>(
+                            "真题" to Icons.AutoMirrored.Outlined.MenuBook,
+                            "录题" to Icons.Outlined.CameraAlt,
+                            "图谱" to Icons.Outlined.AccountTree,
+                            "问答" to Icons.Outlined.ChatBubbleOutline,
+                        )
+                        railItems.forEachIndexed { idx, (label, icon) ->
+                            val selected = idx == activeSegment
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) palette.prussianCobaltSoft else palette.paperElevated,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) palette.prussianCobalt.copy(alpha = 0.35f) else palette.paperElevated,
+                                ),
+                                modifier = Modifier
+                                    .width(58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { activeSegment = idx },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (selected) palette.prussianCobalt else palette.inkSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) palette.prussianCobalt else palette.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(palette.paperRecessed),
+                        ) {
+                            Icon(
+                                imageVector = if (palette.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                contentDescription = "切换主题",
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(palette.paperRecessed),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "系统与模型设置",
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                VerticalDivider(color = palette.hairline)
+                WorkspaceContent(modifier = Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            // Compact Phone Layout
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "工作台",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = if (settings.isAdmin) "管理员 · ${settings.displayName}" else settings.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkMuted,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(palette.paperElevated),
+                        ) {
+                            Icon(
+                                imageVector = if (palette.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                contentDescription = "切换主题",
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(palette.paperElevated),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "系统与模型设置",
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.paperRecessed,
+                        border = BorderStroke(1.dp, palette.hairline),
+                    ) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(3.dp),
+                        ) {
+                            val segWidth = maxWidth / segments.size
+                            val offsetX by animateDpAsState(
+                                targetValue = segWidth * activeSegment,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                label = "seg_slide",
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = offsetX)
+                                    .width(segWidth)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(palette.paperElevated),
+                            )
+
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                segments.forEachIndexed { idx, label ->
+                                    val selected = idx == activeSegment
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { activeSegment = idx },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (idx == 2 && mistakes.isNotEmpty()) "$label (${mistakes.size})" else label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (selected) palette.inkPrimary else palette.inkSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = palette.hairline.copy(alpha = 0.7f))
+                WorkspaceContent(modifier = Modifier.weight(1f))
             }
         }
     }

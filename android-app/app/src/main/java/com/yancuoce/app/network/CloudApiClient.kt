@@ -143,10 +143,12 @@ data class CloudChatMessage(
     val sessionId: String,
     val role: String,
     val content: String,
+    val imageBase64: String? = null,
     val htmlArtifact: String? = null,
     val personaName: String = "",
     val modelUsed: String = "",
     val sources: List<CloudChatSource> = emptyList(),
+    val searchQueries: List<String> = emptyList(),
 )
 
 data class SyncedUserProfile(
@@ -1197,6 +1199,7 @@ class CloudApiClient {
                     sessionId = o["session_id"]?.jsonPrimitive?.contentOrNull ?: sessionId,
                     role = o["role"]?.jsonPrimitive?.contentOrNull ?: "assistant",
                     content = o["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    imageBase64 = o["image_base64"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
                     htmlArtifact = o["html_artifact"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
                     personaName = o["persona_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     modelUsed = o["model_used"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -1209,6 +1212,8 @@ class CloudApiClient {
                             url = url,
                         )
                     },
+                    searchQueries = (o["search_queries"]?.jsonArray ?: JsonArray(emptyList()))
+                        .mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { q -> q.isNotBlank() } },
                 )
             }
         }
@@ -1217,6 +1222,7 @@ class CloudApiClient {
         settings: UserSettings,
         sessionId: String,
         content: String,
+        imageBase64: String? = null,
         personaId: String? = null,
         modelName: String? = null,
         sourceChannel: String? = null,
@@ -1224,6 +1230,7 @@ class CloudApiClient {
     ): Pair<CloudChatSession, Pair<CloudChatMessage, CloudChatMessage>> = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("content", content)
+            if (!imageBase64.isNullOrBlank()) put("image_base64", imageBase64)
             if (!personaId.isNullOrBlank()) put("persona_id", personaId)
             if (!modelName.isNullOrBlank()) put("model_name", modelName)
             if (!sourceChannel.isNullOrBlank()) put("source_channel", sourceChannel)
@@ -1250,6 +1257,7 @@ class CloudApiClient {
             sessionId = o["session_id"]?.jsonPrimitive?.contentOrNull ?: sessionId,
             role = o["role"]?.jsonPrimitive?.contentOrNull ?: "assistant",
             content = o["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            imageBase64 = o["image_base64"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
             htmlArtifact = o["html_artifact"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
             personaName = o["persona_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             modelUsed = o["model_used"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -1262,6 +1270,8 @@ class CloudApiClient {
                     url = url,
                 )
             },
+            searchQueries = (o["search_queries"]?.jsonArray ?: JsonArray(emptyList()))
+                .mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { q -> q.isNotBlank() } },
         )
         sess to (parseMsg(uObj) to parseMsg(aObj))
     }

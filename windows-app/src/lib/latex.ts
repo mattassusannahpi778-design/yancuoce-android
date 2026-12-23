@@ -58,14 +58,34 @@ export function normalizeLatexForKatex(raw: string): string {
 }
 
 export function escapeHtmlKeepingMath(raw: string): string {
-  const safe = raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-  return safe
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\n/g, '<br/>');
+  const formatProse = (seg: string) =>
+    seg
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/^###\s+(.+)$/gm, '<div style="font-weight:700;font-size:1.05em;margin:10px 0 4px;">$1</div>')
+      .replace(/^##\s+(.+)$/gm, '<div style="font-weight:700;font-size:1.12em;margin:12px 0 6px;">$1</div>')
+      .replace(/^#\s+(.+)$/gm, '<div style="font-weight:800;font-size:1.2em;margin:14px 0 6px;">$1</div>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\n/g, '<br/>');
+
+  const escapeMath = (seg: string) =>
+    seg
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  let out = '';
+  let lastIdx = 0;
+  for (const m of raw.matchAll(MATH_SEGMENT_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > lastIdx) out += formatProse(raw.slice(lastIdx, idx));
+    out += escapeMath(m[0]);
+    lastIdx = idx + m[0].length;
+  }
+  if (lastIdx < raw.length) out += formatProse(raw.slice(lastIdx));
+  return out;
 }
 
 export function parseOptionParts(raw: string, fallbackIndex: number): { letter: string; body: string } {
