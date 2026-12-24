@@ -161,13 +161,15 @@ class StudyDailyStat(Base):
 
 
 class AnnualReportRecord(Base):
-    """Admin-published Annual Study Wrapped Report per user & year (users read-only, admin controls generation)."""
+    """Admin-published Annual & Monthly Study Wrapped Reports per user (users read-only, admin controls generation)."""
 
     __tablename__ = "annual_reports"
 
-    id: Mapped[str] = mapped_column(String(96), primary_key=True)  # f"{user_id}:{year}"
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)  # f"{user_id}:{year}" or f"{user_id}:{year}-{month:02d}"
     user_id: Mapped[str] = mapped_column(String(64), ForeignKey("users.id"), index=True)
     year: Mapped[int] = mapped_column(Integer, index=True)
+    month: Mapped[int] = mapped_column(Integer, default=0, index=True)  # 0 = annual, 1..12 = monthly
+    report_type: Mapped[str] = mapped_column(String(16), default="annual")  # annual | monthly
     report_json: Mapped[str] = mapped_column(Text, default="{}")
     published_by: Mapped[str] = mapped_column(String(64), default="admin")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -257,6 +259,13 @@ async def init_db(target_engine=None) -> None:
             await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN exam_target_date VARCHAR(32) DEFAULT ''")
         if "diorama_weather_mode" not in ucols:
             await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN diorama_weather_mode VARCHAR(16) DEFAULT 'auto'")
+
+        ar_res = await conn.exec_driver_sql("PRAGMA table_info(annual_reports)")
+        ar_cols = {row[1] for row in ar_res.fetchall()}
+        if "month" not in ar_cols:
+            await conn.exec_driver_sql("ALTER TABLE annual_reports ADD COLUMN month INTEGER DEFAULT 0")
+        if "report_type" not in ar_cols:
+            await conn.exec_driver_sql("ALTER TABLE annual_reports ADD COLUMN report_type VARCHAR(16) DEFAULT 'annual'")
 
         cmres = await conn.exec_driver_sql("PRAGMA table_info(chat_messages)")
         cmcols = {row[1] for row in cmres.fetchall()}

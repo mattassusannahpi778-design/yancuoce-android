@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
@@ -89,8 +90,8 @@ fun WorkspaceHubScreen(
     onMergeNodes: (String, String) -> Unit,
 ) {
     val palette = LocalEditorialColors.current
-    var activeSegment by rememberSaveable { mutableIntStateOf(0) } // 0=真题, 1=录题, 2=图谱, 3=问答
-    val segments = listOf("真题", "录题", "图谱", "问答")
+    var activeSegment by rememberSaveable { mutableIntStateOf(0) } // 0=真题, 1=公式, 2=录题, 3=图谱, 4=问答
+    val segments = listOf("真题", "公式", "录题", "图谱", "问答")
 
     @Composable
     fun WorkspaceContent(modifier: Modifier = Modifier) {
@@ -113,14 +114,16 @@ fun WorkspaceHubScreen(
                     onDeleteExam = onDeleteExam,
                 )
 
-                1 -> CaptureMistakeScreen(
+                1 -> FormulaMemoScreen()
+
+                2 -> CaptureMistakeScreen(
                     isOcrBusy = isOcrBusy,
                     isCollecting = isCollecting,
                     onRunOcr = onRunOcr,
                     onCollectMistake = onCollectManualOrPhoto,
                 )
 
-                2 -> TaxonomyAtlasScreen(
+                3 -> TaxonomyAtlasScreen(
                     nodes = taxonomyNodes,
                     mistakes = mistakes,
                     onOpenMistake = onOpenMistake,
@@ -162,6 +165,7 @@ fun WorkspaceHubScreen(
                     ) {
                         val railItems = listOf<Pair<String, ImageVector>>(
                             "真题" to Icons.AutoMirrored.Outlined.MenuBook,
+                            "公式" to Icons.Outlined.Functions,
                             "录题" to Icons.Outlined.CameraAlt,
                             "图谱" to Icons.Outlined.AccountTree,
                             "问答" to Icons.Outlined.ChatBubbleOutline,
@@ -341,8 +345,8 @@ fun WorkspaceHubScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = if (idx == 2 && mistakes.isNotEmpty()) "$label (${mistakes.size})" else label,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            text = if (idx == 3 && mistakes.isNotEmpty()) "$label(${mistakes.size})" else label,
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = if (selected) palette.inkPrimary else palette.inkSecondary,
                                         )
                                     }

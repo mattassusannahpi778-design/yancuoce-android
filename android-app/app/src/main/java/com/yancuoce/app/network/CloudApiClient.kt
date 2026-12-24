@@ -107,6 +107,9 @@ data class AnnualReportHighlight(
 
 data class AnnualReportResult(
     val year: Int,
+    val month: Int = 0,
+    val reportType: String = "annual",
+    val periodLabel: String = "",
     val yearKeyword: String,
     val personaTitle: String,
     val personaBadge: String,
@@ -116,7 +119,9 @@ data class AnnualReportResult(
     val highlights: List<AnnualReportHighlight>,
     val letterToFuture: String,
     val usedLiveLlm: Boolean,
-)
+) {
+    val reportKey: Int get() = year * 100 + month
+}
 
 data class CloudAiPersona(
     val id: String,
@@ -981,8 +986,16 @@ class CloudApiClient {
                         note = h["note"]?.jsonPrimitive?.contentOrNull ?: "",
                     )
                 }
+                val y = obj["year"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                val m = obj["month"]?.jsonPrimitive?.intOrNull ?: 0
+                val rt = obj["report_type"]?.jsonPrimitive?.contentOrNull ?: if (m > 0) "monthly" else "annual"
+                val pl = obj["period_label"]?.jsonPrimitive?.contentOrNull
+                    ?: if (m > 0) "${y}年${m}月 月报" else "${y} 年度报告"
                 AnnualReportResult(
-                    year = obj["year"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
+                    year = y,
+                    month = m,
+                    reportType = rt,
+                    periodLabel = pl,
                     yearKeyword = obj["year_keyword"]?.jsonPrimitive?.contentOrNull ?: "静水深流",
                     personaTitle = obj["persona_title"]?.jsonPrimitive?.contentOrNull ?: "深夜加油站守灯人",
                     personaBadge = obj["persona_badge"]?.jsonPrimitive?.contentOrNull ?: "",
@@ -1000,18 +1013,23 @@ class CloudApiClient {
         settings: UserSettings,
         year: Int,
         targetUsername: String? = null,
+        month: Int? = null,
     ): String = withContext(Dispatchers.IO) {
+        val isMonthly = month != null && month in 1..12
         val body = buildJsonObject {
             put("year", year)
+            if (isMonthly) put("month", month!!)
             if (!targetUsername.isNullOrBlank()) put("target_username", targetUsername.trim())
         }.toString().toRequestBody(jsonMedia)
+        val path = if (isMonthly) "/api/v1/admin/monthly-reports/publish" else "/api/v1/admin/annual-reports/publish"
         val req = Request.Builder()
-            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/admin/annual-reports/publish")
+            .url("${settings.cloudBaseUrl.trimEnd('/')}$path")
             .header("Authorization", "Bearer ${settings.authToken}")
             .post(body)
             .build()
         val obj = json.parseToJsonElement(executeJson(req)).jsonObject
-        obj["message"]?.jsonPrimitive?.contentOrNull ?: "已签发 ${year} 年度学习报告"
+        obj["message"]?.jsonPrimitive?.contentOrNull
+            ?: if (isMonthly) "已签发 ${year}年${month}月 月度学习报告" else "已签发 ${year} 年度学习报告"
     }
 
     private fun callDirectOpenAiChat(

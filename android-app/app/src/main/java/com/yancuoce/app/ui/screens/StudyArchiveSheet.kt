@@ -182,7 +182,8 @@ fun StudyArchiveAndAnnualSheet(
         arr.toList()
     }
 
-    val publishedForYear = publishedAnnualReports[selectedYear]
+    val publishedForYear = publishedAnnualReports[selectedYear * 100]
+    val publishedForMonth = publishedAnnualReports[selectedMonth.year * 100 + selectedMonth.monthValue]
 
     Column(
         modifier = Modifier
@@ -266,7 +267,7 @@ fun StudyArchiveAndAnnualSheet(
                 // Strictly Admin-Published Annual Report: users ONLY open once Admin publishes!
                 if (publishedForYear != null) {
                     Button(
-                        onClick = { onOpenPublishedReport(selectedYear) },
+                        onClick = { onOpenPublishedReport(selectedYear * 100) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ArchiveAmber,
@@ -366,6 +367,23 @@ fun StudyArchiveAndAnnualSheet(
                                 tint = if (selectedMonth.isBefore(YearMonth.from(today))) ArchiveInk else ArchiveMuted.copy(alpha = 0.3f),
                             )
                         }
+                    }
+                }
+
+                // Monthly Report Envelope if Admin published for this month!
+                if (publishedForMonth != null) {
+                    Button(
+                        onClick = { onOpenPublishedReport(selectedMonth.year * 100 + selectedMonth.monthValue) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ArchiveMint,
+                            contentColor = Color(0xFF0A1914),
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("拆封 ${selectedMonth.year}年${selectedMonth.monthValue}月 月度学习复盘报告", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                     }
                 }
 

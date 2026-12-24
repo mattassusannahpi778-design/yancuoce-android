@@ -57,35 +57,155 @@ export function normalizeLatexForKatex(raw: string): string {
   return out;
 }
 
-export function escapeHtmlKeepingMath(raw: string): string {
-  const formatProse = (seg: string) =>
-    seg
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/^###\s+(.+)$/gm, '<div style="font-weight:700;font-size:1.05em;margin:10px 0 4px;">$1</div>')
-      .replace(/^##\s+(.+)$/gm, '<div style="font-weight:700;font-size:1.12em;margin:12px 0 6px;">$1</div>')
-      .replace(/^#\s+(.+)$/gm, '<div style="font-weight:800;font-size:1.2em;margin:14px 0 6px;">$1</div>')
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\n/g, '<br/>');
+function formatInlineMarkdown(escapedText: string): string {
+  return escapedText
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(
+      /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:var(--cobalt);text-decoration:underline;">$1</a>'
+    );
+}
 
-  const escapeMath = (seg: string) =>
-    seg
+export function escapeHtmlKeepingMath(raw: string): string {
+  // 1. Protect fenced code blocks first so their contents are never parsed as Markdown or math
+  const codeBlocks: string[] = [];
+  let text = (raw || '').replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, _lang, code) => {
+    const idx = codeBlocks.length;
+    const esc = String(code || '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
+    codeBlocks.push(`<pre><code>${esc}</code></pre>`);
+    return `\n@@CODE_BLOCK_${idx}@@\n`;
+  });
 
-  let out = '';
-  let lastIdx = 0;
-  for (const m of raw.matchAll(MATH_SEGMENT_RE)) {
-    const idx = m.index ?? 0;
-    if (idx > lastIdx) out += formatProse(raw.slice(lastIdx, idx));
-    out += escapeMath(m[0]);
-    lastIdx = idx + m[0].length;
+  // 2. Protect display & inline math blocks intact (keeping internal newlines!)
+  const mathBlocks: string[] = [];
+  text = text.replace(MATH_SEGMENT_RE, (m) => {
+    const idx = mathBlocks.length;
+    mathBlocks.push(
+      m.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    );
+    return `@@MATH_BLOCK_${idx}@@`;
+  });
+
+  // 3. Escape remaining HTML characters
+  const safe = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  // 4. Parse full GFM block structures: hr, tables, headings, blockquotes, ul/ol, paragraphs
+  const lines = safe.split('\n');
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (/^@@CODE_BLOCK_\d+@@$/.test(trimmed)) {
+      out.push(trimmed);
+      i++;
+      continue;
+    }
+
+    if (/^([-*_])\1{2,}$/.test(trimmed)) {
+      out.push('<hr/>');
+      i++;
+      continue;
+    }
+
+    // GFM Table: `| a | b |` followed by `| --- | :---: |`
+    if (trimmed.includes('|') && i + 1 < lines.length) {
+      const sep = lines[i + 1].trim();
+      if (/^\|?[\s:]*-{3,}[\s:]*(\|[\s:]*-{3,}[\s:]*)+\|?$/.test(sep)) {
+        const splitRow = (r: string) =>
+          r.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => formatInlineMarkdown(c.trim()));
+        const headers = splitRow(trimmed);
+        let tbl = '<div class="md-table-wrap"><table><thead><tr>';
+        for (const h of headers) tbl += `<th>${h}</th>`;
+        tbl += '</tr></thead><tbody>';
+        i += 2;
+        while (i < lines.length) {
+          const rowT = lines[i].trim();
+          if (!rowT || !rowT.includes('|')) break;
+          const cells = splitRow(rowT);
+          tbl += '<tr>';
+          for (let ci = 0; ci < Math.max(headers.length, cells.length); ci++) {
+            tbl += `<td>${cells[ci] ?? ''}</td>`;
+          }
+          tbl += '</tr>';
+          i++;
+        }
+        tbl += '</tbody></table></div>';
+        out.push(tbl);
+        continue;
+      }
+    }
+
+    // Headings `#` .. `####`
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      out.push(`<h${lvl}>${formatInlineMarkdown(hMatch[2].trim())}</h${lvl}>`);
+      i++;
+      continue;
+    }
+
+    // Blockquote (`> ...`)
+    if (trimmed.startsWith('&gt;')) {
+      const bq: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('&gt;')) {
+        bq.push(formatInlineMarkdown(lines[i].trim().replace(/^&gt;\s?/, '')));
+        i++;
+      }
+      out.push(`<blockquote>${bq.join('<br/>')}</blockquote>`);
+      continue;
+    }
+
+    // Unordered list (`- `, `* `, `• `)
+    if (/^[-*•]\s+.+/.test(trimmed)) {
+      let ul = '<ul>';
+      while (i < lines.length && /^[-*•]\s+.+/.test(lines[i].trim())) {
+        ul += `<li>${formatInlineMarkdown(lines[i].trim().replace(/^[-*•]\s+/, ''))}</li>`;
+        i++;
+      }
+      ul += '</ul>';
+      out.push(ul);
+      continue;
+    }
+
+    // Ordered list (`1. `)
+    if (/^\d+[.)]\s+.+/.test(trimmed)) {
+      let ol = '<ol>';
+      while (i < lines.length && /^\d+[.)]\s+.+/.test(lines[i].trim())) {
+        ol += `<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+[.)]\s+/, ''))}</li>`;
+        i++;
+      }
+      ol += '</ol>';
+      out.push(ol);
+      continue;
+    }
+
+    if (!trimmed) {
+      out.push('<div style="height:6px"></div>');
+    } else {
+      out.push(`<div>${formatInlineMarkdown(line)}</div>`);
+    }
+    i++;
   }
-  if (lastIdx < raw.length) out += formatProse(raw.slice(lastIdx));
-  return out;
+
+  let html = out.join('');
+  mathBlocks.forEach((b, idx) => {
+    html = html.replace(`@@MATH_BLOCK_${idx}@@`, () => b);
+  });
+  codeBlocks.forEach((b, idx) => {
+    html = html.replace(`@@CODE_BLOCK_${idx}@@`, () => b);
+  });
+  return html;
 }
 
 export function parseOptionParts(raw: string, fallbackIndex: number): { letter: string; body: string } {

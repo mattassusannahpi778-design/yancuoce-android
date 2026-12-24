@@ -142,31 +142,26 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
     )
 
 
-# Extracted & adapted from QingYunA/answer-me-with-html (SKILL.md Sections 1, 3, 4 & 6)
-# Preserves its exact conclusion-first, panelized information-shape structure and
-# ASD-STE100 / Simplified Technical Chinese "Say less" rules WITHOUT generating HTML/CSS/SVG.
-ANSWER_ME_WITH_HTML_CONCISE_PROMPT = """你采用「简介重点模式」（源自 answer-me-with-html 的结构化精简表达规范）。你不输出 HTML/CSS/SVG 代码，也不调用外部脚本，直接用高密度、结构化的纯 Markdown（数学公式用 `$...$` 与 `$$...$$`）按以下规则作答：
+# Authentic QingYunA/answer-me-with-html Sandbox Visual Card Prompt:
+# Outputs a single self-contained, responsive HTML5 visual card rendered inside our
+# isolated offline-KaTeX sandbox (zero misaligned markdown tables or broken symbols!).
+ANSWER_ME_WITH_HTML_CONCISE_PROMPT = """你采用「简介重点模式（沙箱视觉画板）」，源自 answer-me-with-html 规范。
+请将整个回答直接输出为一个**完整、自包含、响应式 HTML5 视觉知识卡片**（包裹在唯一的 ```html ... ``` 代码块内，代码块外不写冗余废话）：
 
-## 1. 结论先行与分块结构
-- 开头第一段（1~2 句）直接给出核心结论或答案，不要加「导语：」标签，不要任何寒暄铺垫（禁止「下面我来介绍」「这是一个很好的问题」），事实说完立刻结束（禁止「综上所述」「希望对你有帮助」）。
-- 将复杂问题拆分为 3~8 个 `##` 板块，每个板块只回答一个子问题；简单问题用 2~4 个板块即可，绝不为凑篇幅硬加板块。
-- 回复语言严格跟随用户提问语言。
+## 1. 视觉与沙箱工程铁律
+- **零外部依赖**：禁止引用任何外部 CDN（不要外链 Google Fonts/Bootstrap/Tailwind/CDNJS）；纯内联 `<style>` + 原生 HTML5/SVG（公式直接写 `$...$` 与 `$$...$$`，沙箱已内置离线 KaTeX 自动渲染）。
+- **高级编辑部纸感风格**：画布背景 `#F6F4EE`，卡片底色 `#FFFFFF`，细边框 `1px solid #DCD8CC`，主色深墨 `#141518`，强调色普鲁士蓝 `#1A4B8C` / 警示朱砂 `#C02C20` / 掌握翠绿 `#1F6E52`；内边距 `16px`，所有表格加 `width:100%; border-collapse:collapse;`，确保手机端与电脑端都能完美对齐不溢出。
+- **信息可视化优先**：
+  - 开头顶部用醒目结论卡片（1~2 句直给核心答案，禁止寒暄和「综上所述」）；
+  - 对比/对照/寄存器/概念差异：用精致对齐的 HTML `<table>` + 彩色徽章（`✓` / `✗` / `!`）；
+  - 流程/状态转移/因果链/原理图：用简洁清晰的 **内联 `<svg>` 流程图或步骤卡片 Grid**；
+  - 易错点/口诀/避坑：用左侧蓝/红竖条的 Callout 高亮盒；
+  - 数学推导：直接用 `$...$` 和 `$$...$$` 书写标准 LaTeX 公式。
 
-## 2. 按信息形状选择最紧凑的呈现形式
-- **流程 / 调用链 / 架构 / 状态转移 / 分支决策**：用简洁文本流程（如 `A -> B: 动作`）或有序步骤，每步只写一个动作，条件前置（如「若构建失败，先读错误日志」）。
-- **多维对比 / 优缺点 / 能否清单**：用 Markdown 表格，状态列直接用 `✓` / `✗` / `!` 标注，不写冗长段落。
-- **层级 / 目录 / 知识体系**：用缩进树形列表（`项 — 一句话说明`）。
-- **关键结论 / 避坑警示**：用引用块 `> **结论 / 注意：** ...` 突出。
-- **历史 / 阶段演进**：用 `时间/阶段 | 标题 | 关键变化` 紧凑列出。
-- **数学推导与公式**：行内公式用 `$...$`，长公式独立用 `$$...$$`，去掉一切过渡废话。
-- 严禁编造数据；无真实数据时不虚构数字；未核实的事实必须直接标明「未核实」并说明核查方法，不用「可能/大概」遮掩。
-
-## 3. 极简表达纪律（Say Less / ASD-STE100 原则）
-- **每个事实只说一次**：表格、步骤或公式里已呈现的信息，正文不要重复叙述。
-- **一句一事实，同名一贯**：同一概念全文只用一个名称，不来回换词。
-- **短句短段**：步骤单句尽量 ≤ 35 字（英文 ≤ 20 词），说明单句 ≤ 45 字（英文 ≤ 25 词）；每段不超过 5~6 句，超出改用列表。
-- **清除空话套话**：禁用「进行优化→优化」「赋能」「值得注意的是」「综上所述」等注水词；避免单句出现 3 个以上「的」；列表尽量列全或指明完整来源，不以「等 / etc.」敷衍收尾。
-- 不描述你的思考过程（不写「我先分析了……然后……」），直接交付结果与依据。"""
+## 2. 极简表达纪律（Say Less）
+- 每个事实只说一次，表格或图示里写过的文字不要重复复述；
+- 复杂问题拆为 3~6 个清晰视觉面板，简单问题 2~3 个面板即可；
+- 严禁编造数据，无实据时明确标注「未核实」。"""
 
 
 LEGACY_DEFAULT_PERSONA_IDS = {
@@ -218,10 +213,10 @@ async def seed_default_personas(db: AsyncSession) -> None:
             AiPersona(
                 id="mode-concise",
                 name="简介重点模式",
-                description="内置 answer-me-with-html 精简结构化提示词：结论先行、分块拆解、表格与步骤直击重点、剔除废话，无需 HTML 沙箱直接输出高密度要点。",
+                description="内置 answer-me-with-html 沙箱视觉画板：结论先行、卡片分块、精准对齐表格与 SVG 图示，在隔离沙箱中直接高保真渲染。",
                 icon_key="list",
                 system_prompt=ANSWER_ME_WITH_HTML_CONCISE_PROMPT,
-                render_mode="markdown",
+                render_mode="interactive_html",
                 preferred_channel="chat",
                 temperature=0.35,
                 starter_prompts_json="[]",
@@ -231,6 +226,14 @@ async def seed_default_personas(db: AsyncSession) -> None:
             )
         )
         changed = True
+    else:
+        concise = by_id["mode-concise"]
+        # Auto-upgrade old markdown-only system prompt to sandbox HTML visual mode
+        if concise.created_by == "system" and concise.render_mode != "interactive_html":
+            concise.description = "内置 answer-me-with-html 沙箱视觉画板：结论先行、卡片分块、精准对齐表格与 SVG 图示，在隔离沙箱中直接高保真渲染。"
+            concise.system_prompt = ANSWER_ME_WITH_HTML_CONCISE_PROMPT
+            concise.render_mode = "interactive_html"
+            changed = True
 
     if changed:
         await db.commit()
@@ -402,6 +405,7 @@ class SyncPushRequest(BaseModel):
 
 class AdminPublishAnnualReportsRequest(BaseModel):
     year: int | None = None  # Defaults dynamically to current calendar year (UTC+8)
+    month: int | None = None  # None or 0 = annual report; 1..12 = monthly report
     target_username: str | None = None  # None -> generate & publish for ALL users!
 
 
@@ -566,7 +570,7 @@ async def update_profile(
         user.target_school = req.target_school.strip()[:128]
     if req.exam_target_date is not None:
         user.exam_target_date = req.exam_target_date.strip()[:32]
-    if req.diorama_weather_mode is not None and req.diorama_weather_mode.strip() in {"auto", "storm", "calm"}:
+    if req.diorama_weather_mode is not None and req.diorama_weather_mode.strip() in {"auto", "sunny", "calm", "storm", "hail", "snow"}:
         user.diorama_weather_mode = req.diorama_weather_mode.strip()
     if req.display_name is not None and req.display_name.strip():
         user.display_name = req.display_name.strip()[:64]
@@ -1506,7 +1510,7 @@ async def sync_push(
             user.target_school = str(p["target_school"]).strip()[:128]
         if p.get("exam_target_date") and str(p["exam_target_date"]).strip():
             user.exam_target_date = str(p["exam_target_date"]).strip()[:32]
-        if p.get("diorama_weather_mode") in {"auto", "storm", "calm"}:
+        if p.get("diorama_weather_mode") in {"auto", "sunny", "calm", "storm", "hail", "snow"}:
             user.diorama_weather_mode = str(p["diorama_weather_mode"])
 
     await db.commit()
@@ -1575,17 +1579,26 @@ async def sync_pull(
     }
 
 
+@app.get("/api/v1/formulas")
+async def get_formula_decks():
+    """Serve curated KaTeX formula memorization decks (108 Core Formulas + 26 YiJianYiXiang)."""
+    data_path = Path(__file__).resolve().parent / "data" / "formula_decks.json"
+    if not data_path.exists():
+        return {"decks": []}
+    return {"decks": json.loads(data_path.read_text(encoding="utf-8"))}
+
+
 @app.get("/api/v1/annual-reports")
 async def list_my_published_annual_reports(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Read-only endpoint for users: returns ONLY annual reports published by the Admin."""
+    """Read-only endpoint for users: returns ALL annual & monthly reports published by the Admin."""
     rows = (
         await db.execute(
             select(AnnualReportRecord)
             .where(AnnualReportRecord.user_id == user.id)
-            .order_by(desc(AnnualReportRecord.year))
+            .order_by(desc(AnnualReportRecord.year), desc(AnnualReportRecord.month), desc(AnnualReportRecord.created_at))
         )
     ).scalars().all()
     items = []
@@ -1594,12 +1607,18 @@ async def list_my_published_annual_reports(
             data = json.loads(r.report_json or "{}")
         except Exception:
             data = {}
+        m = int(r.month or 0)
+        rtype = r.report_type or ("monthly" if m > 0 else "annual")
         data["year"] = r.year
+        data["month"] = m
+        data["report_type"] = rtype
+        data["period_label"] = data.get("period_label") or (f"{r.year}年{m}月 月报" if m > 0 else f"{r.year} 年度报告")
         data["published_at"] = _iso(r.created_at)
         items.append(data)
     return {"reports": items}
 
 
+@app.post("/api/v1/admin/monthly-reports/publish")
 @app.post("/api/v1/admin/annual-reports/publish")
 async def admin_publish_annual_reports(
     req: AdminPublishAnnualReportsRequest,
@@ -1608,16 +1627,32 @@ async def admin_publish_annual_reports(
 ):
     """
     Admin-only trigger: uses Channel 2 Analysis LLM to generate & publish personalized
-    Annual Study Wrapped Reports from each user's strictly preserved cloud archive.
-    Regular users CANNOT trigger LLM generation directly.
+    Annual (month=None/0) OR Monthly (month=1..12) Study Wrapped Reports from each user's
+    strictly isolated cloud archive.
     """
+    import calendar as _cal
+
     cfg = await load_dual_llm_config(db)
     tz_cn = timezone(timedelta(hours=8))
-    year = int(req.year) if req.year is not None else datetime.now(tz_cn).year
-    year_start_utc = datetime(year, 1, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
-    year_end_utc = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
-    year_start_iso = f"{year}-01-01"
-    year_end_iso = f"{year}-12-31"
+    now_cn = datetime.now(tz_cn)
+    year = int(req.year) if req.year is not None else now_cn.year
+    month = int(req.month) if req.month is not None else 0
+    if month < 0 or month > 12:
+        raise HTTPException(status_code=400, detail="月份参数必须在 1 到 12 之间")
+    is_monthly = month >= 1
+
+    if is_monthly:
+        last_day = _cal.monthrange(year, month)[1]
+        period_start_utc = datetime(year, month, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
+        next_y, next_m = (year + 1, 1) if month == 12 else (year, month + 1)
+        period_end_utc = datetime(next_y, next_m, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
+        period_start_iso = f"{year}-{month:02d}-01"
+        period_end_iso = f"{year}-{month:02d}-{last_day:02d}"
+    else:
+        period_start_utc = datetime(year, 1, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
+        period_end_utc = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=tz_cn).astimezone(timezone.utc)
+        period_start_iso = f"{year}-01-01"
+        period_end_iso = f"{year}-12-31"
 
     user_stmt = select(User)
     if req.target_username and req.target_username.strip():
@@ -1629,13 +1664,13 @@ async def admin_publish_annual_reports(
     published_count = 0
     live_llm_count = 0
     for u in target_users:
-        # Strictly isolate ALL metrics to ONLY the target year (never mix previous/other years!)
+        # Strictly isolate ALL metrics to ONLY the target year or target month!
         stats = (
             await db.execute(
                 select(StudyDailyStat).where(
                     StudyDailyStat.user_id == u.id,
-                    StudyDailyStat.date_iso >= year_start_iso,
-                    StudyDailyStat.date_iso <= year_end_iso,
+                    StudyDailyStat.date_iso >= period_start_iso,
+                    StudyDailyStat.date_iso <= period_end_iso,
                 )
             )
         ).scalars().all()
@@ -1644,8 +1679,8 @@ async def admin_publish_annual_reports(
                 select(Mistake).where(
                     Mistake.user_id == u.id,
                     Mistake.deleted == False,  # noqa: E712
-                    Mistake.created_at >= year_start_utc,
-                    Mistake.created_at < year_end_utc,
+                    Mistake.created_at >= period_start_utc,
+                    Mistake.created_at < period_end_utc,
                 )
             )
         ).scalars().all()
@@ -1653,8 +1688,8 @@ async def admin_publish_annual_reports(
             await db.execute(
                 select(ReviewLog).where(
                     ReviewLog.user_id == u.id,
-                    ReviewLog.reviewed_at >= year_start_utc,
-                    ReviewLog.reviewed_at < year_end_utc,
+                    ReviewLog.reviewed_at >= period_start_utc,
+                    ReviewLog.reviewed_at < period_end_utc,
                 )
             )
         ).scalars().all()
@@ -1682,10 +1717,15 @@ async def admin_publish_annual_reports(
             prev_d = d
         avg_daily_sec = total_sec // active_days if active_days > 0 else 0
         monthly_min: dict[str, int] = {}
-        for m in range(1, 13):
-            mk = f"{m:02d}"
-            monthly_min[mk] = sum(s.total_seconds for s in stats if s.date_iso.startswith(f"{year}-{mk}-")) // 60
-        peak_month_k = max(monthly_min, key=lambda k: monthly_min[k]) if monthly_min else "12"
+        if is_monthly:
+            mk = f"{month:02d}"
+            monthly_min[mk] = total_sec // 60
+            peak_month_k = mk
+        else:
+            for m_i in range(1, 13):
+                mk = f"{m_i:02d}"
+                monthly_min[mk] = sum(s.total_seconds for s in stats if s.date_iso.startswith(f"{year}-{mk}-")) // 60
+            peak_month_k = max(monthly_min, key=lambda k: monthly_min[k]) if monthly_min else "12"
 
         hourly_sec = [0] * 24
         for s in stats:
@@ -1708,6 +1748,8 @@ async def admin_publish_annual_reports(
 
         summary_payload = {
             "year": year,
+            "month": month,
+            "report_type": "monthly" if is_monthly else "annual",
             "display_name": u.display_name or u.username,
             "exam_category": u.exam_category or "考研",
             "target_school": u.target_school or u.target_exam or "理想院校",
@@ -1728,34 +1770,42 @@ async def admin_publish_annual_reports(
         if report.get("used_live_llm"):
             live_llm_count += 1
 
-        rid = f"{u.id}:{year}"
+        rid = f"{u.id}:{year}-{month:02d}" if is_monthly else f"{u.id}:{year}"
         existing = (
             await db.execute(select(AnnualReportRecord).where(AnnualReportRecord.id == rid))
         ).scalar_one_or_none()
         now = utcnow()
+        rtype = "monthly" if is_monthly else "annual"
         if existing is None:
             db.add(
                 AnnualReportRecord(
                     id=rid,
                     user_id=u.id,
                     year=year,
+                    month=month,
+                    report_type=rtype,
                     report_json=json.dumps(report, ensure_ascii=False),
                     published_by=admin.username,
                     created_at=now,
                 )
             )
         else:
+            existing.month = month
+            existing.report_type = rtype
             existing.report_json = json.dumps(report, ensure_ascii=False)
             existing.published_by = admin.username
             existing.created_at = now
         published_count += 1
 
     await db.commit()
+    period_desc = f"{year}年{month}月 月度学习复盘报告" if is_monthly else f"{year} 年度学习总结报告"
     return {
         "year": year,
+        "month": month,
+        "report_type": "monthly" if is_monthly else "annual",
         "published_count": published_count,
         "used_live_llm_count": live_llm_count,
-        "message": f"已为 {published_count} 位用户生成并签发 {year} 年度学习总结报告",
+        "message": f"已为 {published_count} 位用户生成并签发 {period_desc}",
     }
 
 

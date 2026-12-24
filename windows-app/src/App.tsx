@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Camera,
+  FileSpreadsheet,
   MessageSquareText,
   Network,
   RotateCw,
@@ -50,6 +51,7 @@ import { TitleBar } from './components/TitleBar';
 import { LoginView } from './components/LoginView';
 import { DioramaFeedbackView } from './components/DioramaFeedbackView';
 import { ExamWorkspaceView } from './components/ExamWorkspaceView';
+import { FormulaMemoView } from './components/FormulaMemoView';
 import { CaptureMistakeView } from './components/CaptureMistakeView';
 import { TaxonomyAtlasView } from './components/TaxonomyAtlasView';
 import { ReviewStudioView } from './components/ReviewStudioView';
@@ -74,7 +76,7 @@ const INITIAL_STORE: PersistedDesktopState = {
 export const App: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
   const [store, setStore] = useState<PersistedDesktopState>(INITIAL_STORE);
-  const [appVersion, setAppVersion] = useState('1.0.15');
+  const [appVersion, setAppVersion] = useState('1.0.16');
 
   const [activeTab, setActiveTab] = useState<MainTab>('feedback');
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('exams');
@@ -384,15 +386,19 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleCycleWeather = async () => {
-    const curMode = store.user?.diorama_weather_mode || 'auto';
-    const next: 'auto' | 'storm' | 'calm' =
-      curMode === 'auto' ? 'storm' : curMode === 'storm' ? 'calm' : 'auto';
+  const handleSelectWeather = async (next: 'auto' | 'sunny' | 'calm' | 'storm' | 'hail' | 'snow') => {
     setStore((prev) =>
       prev.user ? { ...prev, user: { ...prev.user, diorama_weather_mode: next } } : prev
     );
-    const label = next === 'storm' ? '暴雨夜模式' : next === 'calm' ? '静夜微雨模式' : '跟随今日学习进度';
-    showToast(`3D 场景天气：${label}`);
+    const labelMap: Record<string, string> = {
+      auto: '自动（跟随学习进度）',
+      sunny: '晴朗暖阳',
+      calm: '静夜微雨',
+      storm: '暴雨雷电',
+      hail: '风暴冰雹',
+      snow: '静谧飘雪',
+    };
+    showToast(`3D 场景天气：${labelMap[next] || next}`);
     try {
       await updateProfile(store.cloudBaseUrl, store.authToken, { diorama_weather_mode: next });
     } catch {}
@@ -556,9 +562,9 @@ export const App: React.FC = () => {
     showToast('账号资料与密码已更新');
   };
 
-  const handlePublishAnnualReports = async (year: number, targetUsername?: string) => {
+  const handlePublishAnnualReports = async (year: number, targetUsername?: string, month?: number) => {
     await syncWithCloud(true);
-    const res = await adminPublishAnnualReports(store.cloudBaseUrl, store.authToken, year, targetUsername);
+    const res = await adminPublishAnnualReports(store.cloudBaseUrl, store.authToken, year, targetUsername, month);
     showToast(res.message);
     const reports = await fetchAnnualReports(store.cloudBaseUrl, store.authToken).catch(() => []);
     setStore((prev) => ({ ...prev, annualReports: reports }));
@@ -641,7 +647,7 @@ export const App: React.FC = () => {
               mistakes={store.mistakes}
               annualReports={store.annualReports}
               onSaveExamGoal={handleSaveExamGoal}
-              onCycleWeather={handleCycleWeather}
+              onSelectWeather={handleSelectWeather}
               onUnlockPipeEgg={() =>
                 setStore((prev) => ({ ...prev, pipeEasterEggUnlocked: true }))
               }
@@ -664,6 +670,7 @@ export const App: React.FC = () => {
                 {(
                   [
                     { id: 'exams', label: '真题', icon: <BookOpen size={19} /> },
+                    { id: 'formulas', label: '公式', icon: <FileSpreadsheet size={19} /> },
                     { id: 'capture', label: '录题', icon: <Camera size={19} /> },
                     { id: 'atlas', label: '图谱', icon: <Network size={19} /> },
                     { id: 'review', label: '复习', icon: <RotateCw size={19} />, badge: dioramaStats.dueCount },
@@ -705,6 +712,8 @@ export const App: React.FC = () => {
                     }}
                   />
                 )}
+
+                {workspaceSection === 'formulas' && <FormulaMemoView />}
 
                 {workspaceSection === 'capture' && (
                   <CaptureMistakeView

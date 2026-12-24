@@ -329,15 +329,16 @@ export async function adminPublishAnnualReports(
   baseUrl: string,
   token: string,
   year: number,
-  targetUsername?: string
+  targetUsername?: string,
+  month?: number
 ) {
-  return apiRequest<{ year: number; published_count: number; used_live_llm_count: number; message: string }>(
+  return apiRequest<{ year: number; month?: number; published_count: number; used_live_llm_count: number; message: string }>(
     baseUrl,
-    '/api/v1/admin/annual-reports/publish',
+    month && month >= 1 ? '/api/v1/admin/monthly-reports/publish' : '/api/v1/admin/annual-reports/publish',
     {
       method: 'POST',
       token,
-      body: { year, target_username: targetUsername || null },
+      body: { year, month: month && month >= 1 ? month : null, target_username: targetUsername || null },
       timeoutMs: 120000,
     }
   );

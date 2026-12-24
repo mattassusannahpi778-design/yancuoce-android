@@ -566,8 +566,87 @@ dialog.app-modal::backdrop {
   flex: 1;
   min-width: 0;
   font-size: 14.5px;
-  line-height: 1.7;
+  line-height: 1.75;
+  padding: 2px 0;
   overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* Publication-Grade GFM Markdown Typography inside MathBlock */
+.math-block hr {
+  border: none;
+  border-top: 1px solid var(--hairline);
+  margin: 14px 0;
+}
+.math-block h1, .math-block h2, .math-block h3, .math-block h4 {
+  margin: 14px 0 6px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+.math-block h1 { font-size: 1.22em; }
+.math-block h2 { font-size: 1.12em; padding-bottom: 4px; border-bottom: 1px solid var(--hairline); }
+.math-block h3 { font-size: 1.04em; color: var(--cobalt); }
+.math-block h4 { font-size: 0.98em; color: var(--ink-secondary); }
+.math-block p { margin: 6px 0; }
+.math-block ul, .math-block ol { margin: 6px 0 10px; padding-left: 22px; }
+.math-block li { margin: 3px 0; }
+.math-block blockquote {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--cobalt);
+  background: var(--paper-recessed);
+  border-radius: 0 8px 8px 0;
+  color: var(--ink-secondary);
+}
+.math-block .md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 10px 0;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+}
+.math-block table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+  background: var(--paper-elevated);
+}
+.math-block th, .math-block td {
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+.math-block th:last-child, .math-block td:last-child { border-right: none; }
+.math-block tr:last-child td { border-bottom: none; }
+.math-block th {
+  background: var(--paper-recessed);
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+.math-block pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--paper-recessed);
+  border: 1px solid var(--hairline);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  line-height: 1.55;
+}
+.math-block code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--paper-recessed);
+}
+.math-block pre code {
+  padding: 0;
+  background: transparent;
 }
 
 /* Workspace Layout */

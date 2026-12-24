@@ -839,7 +839,10 @@ private fun ExamPracticeView(
                                         modifier = Modifier.weight(1f),
                                     )
                                     TextButton(
-                                        onClick = { selectedChoice = null },
+                                        onClick = {
+                                            selectedChoice = null
+                                            showSolution = false
+                                        },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                     ) {
                                         Text("重选", style = MaterialTheme.typography.labelSmall)

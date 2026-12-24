@@ -29,7 +29,7 @@ interface SettingsViewProps {
   onSyncNow: () => Promise<void>;
   onChangeCredentials: (oldPwd: string, newPwd: string, newUsername: string, displayName: string) => Promise<void>;
   onLogout: () => void;
-  onPublishAnnualReports: (year: number, targetUsername?: string) => Promise<void>;
+  onPublishAnnualReports: (year: number, targetUsername?: string, month?: number) => Promise<void>;
   onCheckDesktopUpdate: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -88,8 +88,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tavilyKey, setTavilyKey] = useState('');
   const [savingLlm, setSavingLlm] = useState(false);
 
-  // Admin Annual Report publisher — always dynamically targets the current calendar year!
-  const currentYear = new Date().getFullYear();
+  // Admin Annual / Monthly Report publisher — defaults dynamically to current calendar year & month!
+  const nowDt = new Date();
+  const currentYear = nowDt.getFullYear();
+  const currentMonth = nowDt.getMonth() + 1;
+  const [reportScope, setReportScope] = useState<'annual' | 'monthly'>('monthly');
+  const [reportMonth, setReportMonth] = useState<number>(currentMonth);
   const [reportTarget, setReportTarget] = useState('');
   const [publishingReport, setPublishingReport] = useState(false);
 
@@ -221,7 +225,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handlePublishReport = async () => {
     setPublishingReport(true);
     try {
-      await onPublishAnnualReports(currentYear, reportTarget.trim() || undefined);
+      await onPublishAnnualReports(
+        currentYear,
+        reportTarget.trim() || undefined,
+        reportScope === 'monthly' ? reportMonth : undefined
+      );
     } finally {
       setPublishingReport(false);
     }
@@ -757,24 +765,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </section>
         )}
 
-        {/* Strictly Admin-Only Current-Year Annual Report Publisher */}
+        {/* Strictly Admin-Only Annual & Monthly Study Report Publisher */}
         {isAdmin && (
           <section className="card" style={{ padding: 20 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15, marginBottom: 6 }}>
-              <Sparkles size={17} color="var(--ochre)" />
-              年度学习报告签发台（仅管理员）
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
+                <Sparkles size={17} color="var(--ochre)" />
+                学习报告签发台（年报 / 月报 · 仅管理员）
+              </div>
+              <div style={{ display: 'inline-flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${reportScope === 'monthly' ? 'btn-primary' : ''}`}
+                  onClick={() => setReportScope('monthly')}
+                >
+                  月度签发
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${reportScope === 'annual' ? 'btn-primary' : ''}`}
+                  onClick={() => setReportScope('annual')}
+                >
+                  年度签发
+                </button>
+              </div>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 14 }}>
-              调用通道二大模型，严格仅读取 <strong>{currentYear} 年当年（{currentYear}-01-01 至 {currentYear}-12-31）</strong>的在线时长、错题与复习记录，绝不与往年数据混淆；签发后用户可在加油机面板查阅。
+              {reportScope === 'monthly' ? (
+                <>
+                  调用通道二大模型，严格仅读取 <strong>{currentYear} 年 {reportMonth} 月</strong> 单月的在线时长、错题与复习记录，绝不与其他月份混淆；签发后用户可在加油机面板查阅月报。
+                </>
+              ) : (
+                <>
+                  调用通道二大模型，严格仅读取 <strong>{currentYear} 年当年（{currentYear}-01-01 至 {currentYear}-12-31）</strong>的在线时长、错题与复习记录，绝不与往年数据混淆；签发后用户可在加油机面板查阅年报。
+                </>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 10, alignItems: 'end', flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 240 }}>
+              {reportScope === 'monthly' && (
+                <div style={{ width: 150 }}>
+                  <label className="field-label">选择签发月份</label>
+                  <select
+                    className="select"
+                    value={reportMonth}
+                    onChange={(e) => setReportMonth(Number(e.target.value))}
+                  >
+                    {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                      <option key={m} value={m}>
+                        {currentYear} 年 {m} 月
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div style={{ flex: 1, minWidth: 220 }}>
                 <label className="field-label">指定用户名（留空则为全部用户统一签发）</label>
                 <input className="input" value={reportTarget} onChange={(e) => setReportTarget(e.target.value)} placeholder="留空表示全部用户" />
               </div>
               <button type="button" className="btn btn-seal" disabled={publishingReport} onClick={handlePublishReport}>
                 <Sparkles size={14} />
-                {publishingReport ? '正在调用通道二生成…' : `签发今年（${currentYear}年）年度报告`}
+                {publishingReport
+                  ? '正在调用通道二生成…'
+                  : reportScope === 'monthly'
+                    ? `签发 ${currentYear}年${reportMonth}月 月度报告`
+                    : `签发今年（${currentYear}年）年度报告`}
               </button>
             </div>
           </section>

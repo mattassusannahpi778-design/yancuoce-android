@@ -38,7 +38,7 @@ interface DioramaFeedbackViewProps {
   mistakes: MistakeItem[];
   annualReports: AnnualReport[];
   onSaveExamGoal: (category: string, targetSchool: string, targetDateIso: string) => Promise<void>;
-  onCycleWeather: () => Promise<void>;
+  onSelectWeather: (mode: 'auto' | 'sunny' | 'calm' | 'storm' | 'hail' | 'snow') => Promise<void>;
   onUnlockPipeEgg: () => void;
   onJumpToWorkspace: (section?: 'exams' | 'capture' | 'atlas' | 'review' | 'chat' | 'settings') => void;
   onSelectMistakeForReview: (mistakeId: string) => void;
@@ -52,7 +52,7 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
   mistakes,
   annualReports,
   onSaveExamGoal,
-  onCycleWeather,
+  onSelectWeather,
   onUnlockPipeEgg,
   onJumpToWorkspace,
   onSelectMistakeForReview,
@@ -61,6 +61,7 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
   const [dioramaReady, setDioramaReady] = useState(false);
   const [showPins, setShowPins] = useState(true);
   const [audioEnabled, setAudioEnabled] = useState(true);
+  const [showWeatherMenu, setShowWeatherMenu] = useState(false);
   const [activeHotspot, setActiveHotspot] = useState<string | null>(null);
   const [selectedReport, setSelectedReport] = useState<AnnualReport | null>(null);
 
@@ -229,11 +230,17 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
   }, [mistakes]);
 
   const weatherLabel =
-    stats.weatherMode === 'storm'
-      ? '暴雨夜'
+    stats.weatherMode === 'sunny'
+      ? '晴天'
       : stats.weatherMode === 'calm'
-        ? '静夜微雨'
-        : '跟随学习进度';
+        ? '微雨'
+        : stats.weatherMode === 'storm'
+          ? '暴雨'
+          : stats.weatherMode === 'hail'
+            ? '冰雹'
+            : stats.weatherMode === 'snow'
+              ? '飘雪'
+              : '自动';
 
   const shiftMonth = (delta: number) => {
     const d = new Date(archiveYear, archiveMonth - 1 + delta, 1);
@@ -355,8 +362,8 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
           },
           {
             icon: <CloudRain size={15} />,
-            title: `切换天气（当前：${weatherLabel}）`,
-            onClick: onCycleWeather,
+            title: `选择天气（当前：${weatherLabel}）`,
+            onClick: () => setShowWeatherMenu((v) => !v),
           },
           {
             icon: showPins ? <Eye size={15} /> : <EyeOff size={15} />,
@@ -402,6 +409,65 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
           </button>
         ))}
       </div>
+
+      {/* 6-Weather Floating Selector Popover */}
+      {showWeatherMenu && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 62,
+            right: 20,
+            zIndex: 25,
+            background: 'rgba(13, 18, 29, 0.90)',
+            backdropFilter: 'blur(14px)',
+            border: '1px solid rgba(244, 239, 230, 0.16)',
+            borderRadius: 14,
+            padding: 8,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 6,
+            boxShadow: '0 14px 36px rgba(0, 0, 0, 0.45)',
+          }}
+        >
+          {(
+            [
+              ['auto', '自动'],
+              ['sunny', '晴天'],
+              ['calm', '微雨'],
+              ['storm', '暴雨'],
+              ['hail', '冰雹'],
+              ['snow', '飘雪'],
+            ] as const
+          ).map(([mode, lbl]) => {
+            const active = stats.weatherMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  onSelectWeather(mode);
+                  setShowWeatherMenu(false);
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 9,
+                  border: active
+                    ? '1px solid rgba(255, 207, 110, 0.85)'
+                    : '1px solid rgba(244, 239, 230, 0.12)',
+                  background: active ? 'rgba(255, 207, 110, 0.18)' : 'rgba(255, 255, 255, 0.04)',
+                  color: active ? '#FFCF6E' : '#F3EFE8',
+                  fontSize: 12.5,
+                  fontWeight: active ? 700 : 500,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {lbl}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Bottom Floating Telemetry Dock */}
       <div
@@ -813,44 +879,54 @@ export const DioramaFeedbackView: React.FC<DioramaFeedbackViewProps> = ({
                   </div>
                 </section>
 
-                {/* Admin-Published Annual Reports (Read-Only for Users) */}
+                {/* Admin-Published Annual & Monthly Reports (Read-Only for Users) */}
                 <section style={nightCardStyle}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
                     <Sparkles size={15} color="#FFCF6E" />
-                    <strong style={{ fontSize: 14 }}>年度学习回顾报告</strong>
+                    <strong style={{ fontSize: 14 }}>年度与月度学习报告</strong>
                   </div>
                   <div style={{ fontSize: 12, color: '#A7B0C0', marginBottom: 12 }}>
-                    全年每日与每小时真实在线时长、错题复盘数据均在云端永久留存；年末由管理员统一签发专属年度报告。
+                    全年每日与每小时真实在线时长、错题复盘数据均在云端永久留存；管理员签发月报或年报后可在此随时拆封查阅。
                   </div>
                   {annualReports.length === 0 ? (
                     <div style={{ fontSize: 12.5, color: '#8D97A9', padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
-                      暂无已签发的年度报告，当前学习档案持续归档中。
+                      暂无已签发的月度/年度报告，当前学习档案持续归档中。
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {annualReports.map((r) => (
-                        <button
-                          key={r.year}
-                          type="button"
-                          onClick={() => setSelectedReport(r)}
-                          style={{
-                            textAlign: 'left',
-                            padding: '11px 13px',
-                            borderRadius: 10,
-                            border: '1px solid rgba(255, 207, 110, 0.35)',
-                            background: 'rgba(255, 207, 110, 0.08)',
-                            color: '#F3EFE8',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <div style={{ fontWeight: 700, color: '#FFCF6E', fontSize: 13.5 }}>
-                            {r.year} 年度学习总结 · {r.persona_title}
-                          </div>
-                          <div style={{ fontSize: 12, color: '#CBD2DF', marginTop: 3 }}>
-                            {r.headline_summary || r.year_keyword || '点击展开专属年度报告'}
-                          </div>
-                        </button>
-                      ))}
+                      {annualReports.map((r) => {
+                        const isMonthly = r.report_type === 'monthly' || (r.month && r.month > 0);
+                        const titlePrefix = isMonthly
+                          ? `${r.year}年${r.month}月 月度复盘`
+                          : `${r.year} 年度学习总结`;
+                        return (
+                          <button
+                            key={`${r.year}-${r.month || 0}`}
+                            type="button"
+                            onClick={() => setSelectedReport(r)}
+                            style={{
+                              textAlign: 'left',
+                              padding: '11px 13px',
+                              borderRadius: 10,
+                              border: isMonthly
+                                ? '1px solid rgba(99, 242, 182, 0.36)'
+                                : '1px solid rgba(255, 207, 110, 0.35)',
+                              background: isMonthly
+                                ? 'rgba(99, 242, 182, 0.08)'
+                                : 'rgba(255, 207, 110, 0.08)',
+                              color: '#F3EFE8',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, color: isMonthly ? '#63F2B6' : '#FFCF6E', fontSize: 13.5 }}>
+                              {titlePrefix} · {r.persona_title}
+                            </div>
+                            <div style={{ fontSize: 12, color: '#CBD2DF', marginTop: 3 }}>
+                              {r.headline_summary || r.year_keyword || '点击展开专属学习报告'}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </section>

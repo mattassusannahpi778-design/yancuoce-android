@@ -689,7 +689,10 @@ export const ExamWorkspaceView: React.FC<ExamWorkspaceViewProps> = ({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => setSelectedChoice(null)}
+                      onClick={() => {
+                        setSelectedChoice(null);
+                        setShowAnswer(false);
+                      }}
                     >
                       重选
                     </button>

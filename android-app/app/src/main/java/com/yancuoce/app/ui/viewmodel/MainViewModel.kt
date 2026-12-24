@@ -252,22 +252,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cycleDioramaWeatherMode() {
+    fun setDioramaWeatherMode(mode: String) {
+        val clean = if (mode in setOf("auto", "sunny", "calm", "storm", "hail", "snow")) mode else "auto"
         viewModelScope.launch {
-            val next = when (settings.value.dioramaWeatherMode) {
-                "auto" -> "storm"
-                "storm" -> "calm"
-                else -> "auto"
-            }
-            repo.prefs.setDioramaWeatherMode(next)
-            val label = when (next) {
-                "storm" -> "暴雨夜模式"
-                "calm" -> "雨后静夜模式"
-                else -> "跟随今日在线学习进度"
+            repo.prefs.setDioramaWeatherMode(clean)
+            val label = when (clean) {
+                "sunny" -> "晴朗暖阳"
+                "calm" -> "静夜微雨"
+                "storm" -> "暴雨雷电"
+                "hail" -> "风暴冰雹"
+                "snow" -> "静谧飘雪"
+                else -> "自动（跟随学习进度）"
             }
             _toastMessage.value = "天气已切换：$label"
             syncInBackground()
         }
+    }
+
+    fun cycleDioramaWeatherMode() {
+        val order = listOf("auto", "sunny", "calm", "storm", "hail", "snow")
+        val cur = settings.value.dioramaWeatherMode
+        val next = order[(order.indexOf(cur).coerceAtLeast(0) + 1) % order.size]
+        setDioramaWeatherMode(next)
     }
 
     /**
@@ -302,7 +308,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!s.isLoggedIn) return@launch
             runCatching { repo.api.fetchPublishedAnnualReports(s) }
                 .onSuccess { list ->
-                    _publishedAnnualReports.value = list.associateBy { it.year }
+                    _publishedAnnualReports.value = list.associateBy { it.reportKey }
                 }
         }
     }
@@ -313,12 +319,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openPublishedAnnualReport(year: Int) {
-        val report = _publishedAnnualReports.value[year]
+    fun openPublishedAnnualReport(yearOrKey: Int) {
+        val key = if (yearOrKey < 10000) yearOrKey * 100 else yearOrKey
+        val report = _publishedAnnualReports.value[key]
         if (report != null) {
             _activeAnnualReport.value = report
         } else {
-            _toastMessage.value = "${year} 年度学习报告尚未由管理员签发，全年数据正在永久严格留存"
+            val y = key / 100
+            val m = key % 100
+            _toastMessage.value = if (m > 0) {
+                "${y}年${m}月 月度报告尚未由管理员签发，数据正在持续留存"
+            } else {
+                "${y} 年度学习报告尚未由管理员签发，全年数据正在永久严格留存"
+            }
         }
     }
 
@@ -330,9 +343,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Admin-only trigger: synchronizes latest study archive and invokes Channel 2 cloud LLM
      * to generate & publish personalized Annual Study Wrapped Reports for users.
      */
-    fun adminPublishAnnualReports(year: Int, targetUsername: String? = null) {
+    fun adminPublishAnnualReports(year: Int, targetUsername: String? = null, month: Int? = null) {
         if (!settings.value.isAdmin) {
-            _toastMessage.value = "仅管理员有权签发年度学习总结报告"
+            _toastMessage.value = "仅管理员有权签发学习总结报告"
             return
         }
         viewModelScope.launch {
@@ -341,11 +354,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 // Ensure admin's own latest study archive is pushed before generation
                 runCatching { repo.syncWithCloud() }
-                val msg = repo.api.adminPublishAnnualReports(settings.value, year, targetUsername)
+                val msg = repo.api.adminPublishAnnualReports(settings.value, year, targetUsername, month)
                 loadPublishedAnnualReports()
                 _toastMessage.value = msg
             } catch (e: Exception) {
-                _toastMessage.value = "签发年度报告失败：${e.message}"
+                _toastMessage.value = "签发学习报告失败：${e.message}"
             } finally {
                 _isPublishingAnnualReport.value = false
             }

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -156,7 +158,7 @@ fun DioramaFeedbackScreen(
     annualReport: AnnualReportResult?,
     isPageActive: Boolean,
     onSaveExamGoal: (category: String, targetSchool: String, targetDateIso: String) -> Unit,
-    onCycleWeatherMode: () -> Unit,
+    onSelectWeatherMode: (String) -> Unit,
     onOpenPublishedReport: (Int) -> Unit,
     onDismissAnnualReport: () -> Unit,
     onUnlockPipeEasterEgg: () -> Unit,
@@ -170,6 +172,7 @@ fun DioramaFeedbackScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var isWebReady by remember { mutableStateOf(false) }
     var isAppResumed by remember { mutableStateOf(true) }
+    var showWeatherPicker by remember { mutableStateOf(false) }
     var showPins by remember { mutableStateOf(true) }
     var audioEnabled by remember { mutableStateOf(true) }
     var activeHotspot by remember { mutableStateOf<String?>(null) }
@@ -449,19 +452,58 @@ fun DioramaFeedbackScreen(
                         webViewRef?.evaluateJavascript("window.triggerLightning && window.triggerLightning();", null)
                     },
                 )
-                GlassIconButton(
-                    icon = when (stats.weatherMode) {
-                        "storm" -> Icons.Outlined.WaterDrop
-                        "calm" -> Icons.Outlined.NightsStay
-                        else -> Icons.Outlined.Cloud
-                    },
-                    tint = if (stats.weatherMode == "calm") MintGlow else InkWarm,
-                    contentDescription = "切换天气",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCycleWeatherMode()
-                    },
-                )
+                Box {
+                    GlassIconButton(
+                        icon = when (stats.weatherMode) {
+                            "sunny" -> Icons.Outlined.WbSunny
+                            "storm", "hail" -> Icons.Outlined.WaterDrop
+                            "snow" -> Icons.Outlined.AcUnit
+                            "calm" -> Icons.Outlined.NightsStay
+                            else -> Icons.Outlined.Cloud
+                        },
+                        tint = when (stats.weatherMode) {
+                            "sunny" -> AmberGlow
+                            "snow" -> Color(0xFF9ED8FF)
+                            "calm" -> MintGlow
+                            else -> InkWarm
+                        },
+                        contentDescription = "选择天气",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showWeatherPicker = !showWeatherPicker
+                        },
+                    )
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showWeatherPicker,
+                        onDismissRequest = { showWeatherPicker = false },
+                        modifier = Modifier.background(Color(0xF0121826)),
+                    ) {
+                        listOf(
+                            "auto" to "自动 · 随学习进度",
+                            "sunny" to "晴天 · 暖阳微风",
+                            "calm" to "微雨 · 静谧夜雨",
+                            "storm" to "暴雨 · 闪电雷鸣",
+                            "hail" to "冰雹 · 风暴冰晶",
+                            "snow" to "飘雪 · 冬夜飞雪",
+                        ).forEach { (key, label) ->
+                            val active = stats.weatherMode == key
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (active) "✓ $label" else label,
+                                        color = if (active) AmberGlow else InkWarm,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    showWeatherPicker = false
+                                    onSelectWeatherMode(key)
+                                },
+                            )
+                        }
+                    }
+                }
                 GlassIconButton(
                     icon = if (showPins) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                     tint = if (showPins) InkWarm else InkSubtle,

@@ -87,14 +87,14 @@ fun ProfileSettingsScreen(
     isFetchingChatModels: Boolean,
     isAdminSaving: Boolean,
     isPublishingAnnualReport: Boolean,
-    hasPublishedCurrentYearReport: Boolean,
+    publishedReportKeys: Set<Int>,
     mistakeCount: Int,
     nodeCount: Int,
     isSyncing: Boolean,
     isCheckingOta: Boolean,
     onRefreshAdminConfig: () -> Unit,
     onFetchModels: (String, String, String) -> Unit,
-    onAdminPublishAnnualReports: (Int, String?) -> Unit,
+    onAdminPublishAnnualReports: (Int, String?, Int?) -> Unit,
     onPreviewAnnualReport: (Int) -> Unit,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -355,17 +355,70 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 1.5 Admin-Only Current-Year Annual Study Report Publisher (strictly isolates current year!)
+        // 1.5 Admin-Only Annual & Monthly Study Report Publisher (strictly isolates year/month!)
         if (settings.isAdmin) {
             item {
-                val currentYear = remember { java.time.LocalDate.now().year }
+                val nowDate = remember { java.time.LocalDate.now() }
+                val currentYear = nowDate.year
+                var isMonthlyScope by remember { mutableStateOf(true) }
+                var selectedMonth by remember { mutableStateOf(nowDate.monthValue) }
                 var targetUserFilter by remember { mutableStateOf("") }
-                SettingsCard(title = "年度学习报告签发台（仅管理员）") {
+                val currentKey = if (isMonthlyScope) currentYear * 100 + selectedMonth else currentYear * 100
+                val hasPublishedCurrent = currentKey in publishedReportKeys
+
+                SettingsCard(title = "学习报告签发台（年报 / 月报 · 仅管理员）") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(true to "月度签发", false to "年度签发").forEach { (monthly, lbl) ->
+                            val active = isMonthlyScope == monthly
+                            Surface(
+                                onClick = { isMonthlyScope = monthly },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) palette.prussianCobalt else palette.paperRecessed,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) Color.White else palette.inkSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+
                     Text(
-                        text = "点击下方按钮将调用通道二模型，严格仅读取 ${currentYear} 年当年（${currentYear}-01-01 至 ${currentYear}-12-31）的在线时长、错题与复习记录，绝不与往年数据混淆。",
+                        text = if (isMonthlyScope) {
+                            "调用通道二模型，严格仅读取 ${currentYear} 年 ${selectedMonth} 月单月的在线时长、错题与复习记录，绝不与其他月份混淆。"
+                        } else {
+                            "调用通道二模型，严格仅读取 ${currentYear} 年当年（${currentYear}-01-01 至 ${currentYear}-12-31）的在线时长、错题与复习记录，绝不与往年数据混淆。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                     )
+
+                    if (isMonthlyScope) {
+                        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(12) { idx ->
+                                val m = idx + 1
+                                val sel = m == selectedMonth
+                                Surface(
+                                    onClick = { selectedMonth = m },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (sel) palette.prussianCobaltSoft else palette.paperRecessed,
+                                    border = BorderStroke(1.dp, if (sel) palette.prussianCobalt else palette.hairline),
+                                ) {
+                                    Text(
+                                        text = "${m}月",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (sel) palette.prussianCobalt else palette.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = targetUserFilter,
                         onValueChange = { targetUserFilter = it },
@@ -375,7 +428,13 @@ fun ProfileSettingsScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            onClick = { onAdminPublishAnnualReports(currentYear, targetUserFilter.ifBlank { null }) },
+                            onClick = {
+                                onAdminPublishAnnualReports(
+                                    currentYear,
+                                    targetUserFilter.ifBlank { null },
+                                    if (isMonthlyScope) selectedMonth else null,
+                                )
+                            },
                             enabled = !isPublishingAnnualReport,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = palette.inkPrimary),
@@ -386,16 +445,19 @@ fun ProfileSettingsScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("通道二生成签发中…")
                             } else {
-                                Text("签发今年（${currentYear}年）年度报告")
+                                Text(
+                                    if (isMonthlyScope) "签发 ${currentYear}年${selectedMonth}月 月报"
+                                    else "签发今年（${currentYear}年）年报",
+                                )
                             }
                         }
-                        if (hasPublishedCurrentYearReport) {
+                        if (hasPublishedCurrent) {
                             OutlinedButton(
-                                onClick = { onPreviewAnnualReport(currentYear) },
+                                onClick = { onPreviewAnnualReport(currentKey) },
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(0.9f),
                             ) {
-                                Text("预览今年报告")
+                                Text(if (isMonthlyScope) "预览本月报" else "预览今年报")
                             }
                         }
                     }

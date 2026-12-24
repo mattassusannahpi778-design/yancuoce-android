@@ -2,6 +2,7 @@ package com.yancuoce.app.ui.components
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -221,8 +222,14 @@ private fun LatexWebViewHost(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                // Prevent Android 9 / Skia GLFunctorDrawable SIGSEGV inside Compose layers & sheets
-                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                // Only use software layer on Android 9 (API <= 28) to avoid Skia GLFunctorDrawable crash;
+                // On Android 10+ (API 29+), hardware acceleration prevents large AI answers from
+                // exceeding the ~16MB software drawing cache limit and rendering blank white!
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                } else {
+                    setLayerType(View.LAYER_TYPE_NONE, null)
+                }
                 setBackgroundColor(Color.TRANSPARENT)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false

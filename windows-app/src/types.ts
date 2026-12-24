@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark';
 export type MainTab = 'feedback' | 'workspace';
-export type WorkspaceSection = 'exams' | 'capture' | 'atlas' | 'review' | 'chat' | 'settings';
+export type WorkspaceSection = 'exams' | 'formulas' | 'capture' | 'atlas' | 'review' | 'chat' | 'settings';
 
 export interface UserProfile {
   id: string;
@@ -11,7 +11,7 @@ export interface UserProfile {
   exam_category: string;
   target_school: string;
   exam_target_date: string;
-  diorama_weather_mode: 'auto' | 'storm' | 'calm';
+  diorama_weather_mode: 'auto' | 'sunny' | 'calm' | 'storm' | 'hail' | 'snow';
   role: 'admin' | 'user';
 }
 
@@ -114,6 +114,9 @@ export interface AnnualReportHighlight {
 
 export interface AnnualReport {
   year: number;
+  month?: number;
+  report_type?: 'annual' | 'monthly';
+  period_label?: string;
   published_at?: string | null;
   year_keyword?: string;
   persona_title: string;
@@ -152,7 +155,7 @@ export interface DioramaStats {
   dueCount: number;
   recurringCount: number;
   clearedCount: number;
-  weatherMode: 'auto' | 'storm' | 'calm';
+  weatherMode: 'auto' | 'sunny' | 'calm' | 'storm' | 'hail' | 'snow';
   dailyHistory: Array<{ date: string; minutes: number }>;
   achievements: AchievementItem[];
 }

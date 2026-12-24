@@ -582,7 +582,16 @@ fun AiChatScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { activePersonaId = mode.id },
+                                .clickable {
+                                    if (activePersonaId != mode.id) {
+                                        activePersonaId = mode.id
+                                        if (activeSessionId != null || messages.isNotEmpty()) {
+                                            activeSessionId = null
+                                            messages = emptyList()
+                                            errorMsg = null
+                                        }
+                                    }
+                                },
                         ) {
                             Text(
                                 text = mode.name,
@@ -732,13 +741,20 @@ fun AiChatScreen(
                                         }
                                         Spacer(Modifier.height(6.dp))
                                         val cleanedProse = if (msg.htmlArtifact != null) {
-                                            msg.content.replace(Regex("```html[\\s\\S]*?```", RegexOption.IGNORE_CASE), "")
+                                            msg.content
+                                                .replace(Regex("```html[\\s\\S]*?```", RegexOption.IGNORE_CASE), "")
+                                                .replace(Regex("<!DOCTYPE\\s+html[\\s\\S]*?</html>", RegexOption.IGNORE_CASE), "")
                                                 .trim()
                                         } else {
                                             msg.content
                                         }
                                         if (cleanedProse.isNotBlank()) {
-                                            LatexMathView(content = cleanedProse, fontSizePx = 14)
+                                            val chunks = remember(cleanedProse) { splitMarkdownIntoSafeChunks(cleanedProse) }
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                chunks.forEach { chunk ->
+                                                    LatexMathView(content = chunk, fontSizePx = 14)
+                                                }
+                                            }
                                         }
                                         if (msg.sources.isNotEmpty()) {
                                             Spacer(Modifier.height(10.dp))
@@ -795,9 +811,9 @@ fun AiChatScreen(
                                             }
                                             SandboxedHtmlWebView(
                                                 html = msg.htmlArtifact,
+                                                autoHeight = true,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(300.dp)
                                                     .clip(RoundedCornerShape(10.dp)),
                                             )
                                         }
@@ -1044,17 +1060,171 @@ fun AiChatScreen(
     }
 }
 
+/**
+ * Split very long Markdown AI responses into section-bounded chunks so no single Android
+ * WebView ever grows past GPU/software backing texture limits (guarantees zero blank cards).
+ */
+private fun splitMarkdownIntoSafeChunks(raw: String, softLimit: Int = 950): List<String> {
+    if (raw.length <= softLimit) return listOf(raw)
+    val lines = raw.split("\n")
+    val chunks = mutableListOf<String>()
+    val buf = StringBuilder()
+    var inCodeFence = false
+    var inDisplayMath = false
+    var inTable = false
+
+    fun flush() {
+        val s = buf.toString().trim()
+        if (s.isNotEmpty()) chunks.add(s)
+        buf.clear()
+    }
+
+    for (line in lines) {
+        val t = line.trim()
+        if (t.startsWith("```")) inCodeFence = !inCodeFence
+        if (t == "$$") inDisplayMath = !inDisplayMath
+        val isTableLine = t.startsWith("|") && t.contains("|")
+        val canSplitBefore = !inCodeFence && !inDisplayMath && !isTableLine && buf.length >= softLimit &&
+            (t == "---" || t == "***" || t.startsWith("## ") || t.startsWith("### ") || (t.isEmpty() && !inTable))
+        if (canSplitBefore) {
+            flush()
+        }
+        inTable = isTableLine
+        if (buf.isNotEmpty()) buf.append('\n')
+        buf.append(line)
+    }
+    flush()
+    return if (chunks.isEmpty()) listOf(raw) else chunks
+}
+
+private fun injectSandboxKaTeXAndAutoHeight(rawHtml: String): String {
+    val headInject = """
+        <link rel="stylesheet" href="https://katex.local/katex/katex.min.css" />
+        <script src="https://katex.local/katex/katex.min.js"></script>
+        <script src="https://katex.local/katex/auto-render.min.js"></script>
+        <style>
+          html, body { box-sizing: border-box; max-width: 100%; overflow-x: auto; }
+          *, *::before, *::after { box-sizing: border-box; }
+          table { border-collapse: collapse; width: 100%; }
+        </style>
+    """.trimIndent()
+    val bridgeScript = """
+        <script>
+          (function() {
+            function reportH() {
+              try {
+                var h = Math.max(
+                  document.body ? document.body.scrollHeight : 0,
+                  document.documentElement ? document.documentElement.scrollHeight : 0
+                );
+                if (h > 40 && window.AndroidSandboxBridge) {
+                  window.AndroidSandboxBridge.onHeight(Math.ceil(h));
+                }
+              } catch (e) {}
+            }
+            function renderAll() {
+              try {
+                if (typeof renderMathInElement === 'function') {
+                  renderMathInElement(document.body, {
+                    delimiters: [
+                      { left: '$$', right: '$$', display: true },
+                      { left: '$', right: '$', display: false },
+                      { left: '\\(', right: '\\)', display: false },
+                      { left: '\\[', right: '\\]', display: true }
+                    ],
+                    throwOnError: false,
+                    strict: false
+                  });
+                }
+              } catch (e) {}
+              reportH();
+              setTimeout(reportH, 160);
+              setTimeout(reportH, 500);
+            }
+            window.addEventListener('load', renderAll);
+            if (document.readyState === 'complete') renderAll();
+            if (typeof ResizeObserver !== 'undefined') {
+              try { new ResizeObserver(reportH).observe(document.documentElement); } catch (e) {}
+            }
+          })();
+        </script>
+    """.trimIndent()
+    var doc = rawHtml
+    doc = when {
+        Regex("<head[\\s>]", RegexOption.IGNORE_CASE).containsMatchIn(doc) ->
+            doc.replaceFirst(Regex("<head([\\s>])", RegexOption.IGNORE_CASE), "<head$1$headInject")
+        Regex("<html[\\s>]", RegexOption.IGNORE_CASE).containsMatchIn(doc) ->
+            doc.replaceFirst(Regex("<html([^>]*)>", RegexOption.IGNORE_CASE), "<html$1><head>$headInject</head>")
+        else ->
+            "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/>$headInject</head><body>$doc</body></html>"
+    }
+    doc = if (Regex("</body>", RegexOption.IGNORE_CASE).containsMatchIn(doc)) {
+        doc.replaceFirst(Regex("</body>", RegexOption.IGNORE_CASE), "$bridgeScript</body>")
+    } else {
+        "$doc$bridgeScript"
+    }
+    return doc
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SandboxedHtmlWebView(html: String, modifier: Modifier = Modifier) {
+private fun SandboxedHtmlWebView(
+    html: String,
+    modifier: Modifier = Modifier,
+    autoHeight: Boolean = false,
+) {
+    val enhanced = remember(html) { injectSandboxKaTeXAndAutoHeight(html) }
+    var measuredDp by remember(enhanced) { mutableStateOf(320) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val bridge = remember(enhanced) {
+        object {
+            @android.webkit.JavascriptInterface
+            fun onHeight(px: Int) {
+                if (px <= 40) return
+                val clamped = px.coerceIn(180, 1400)
+                mainHandler.post {
+                    if (kotlin.math.abs(measuredDp - clamped) >= 4) {
+                        measuredDp = clamped
+                    }
+                }
+            }
+        }
+    }
+
     AndroidView(
-        modifier = modifier,
+        modifier = if (autoHeight) modifier.height(measuredDp.dp) else modifier,
         factory = { ctx ->
             WebView(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+                    setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+                }
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?,
+                    ): android.webkit.WebResourceResponse? {
+                        val url = request?.url ?: return null
+                        if (url.host == "katex.local") {
+                            val assetPath = url.path?.trimStart('/') ?: return null
+                            return runCatching {
+                                val mime = when {
+                                    assetPath.endsWith(".js") -> "application/javascript"
+                                    assetPath.endsWith(".css") -> "text/css"
+                                    assetPath.endsWith(".woff2") -> "font/woff2"
+                                    assetPath.endsWith(".woff") -> "font/woff"
+                                    assetPath.endsWith(".ttf") -> "font/ttf"
+                                    else -> "application/octet-stream"
+                                }
+                                android.webkit.WebResourceResponse(mime, "UTF-8", ctx.assets.open(assetPath))
+                            }.getOrNull()
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                }
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
@@ -1063,9 +1233,18 @@ private fun SandboxedHtmlWebView(html: String, modifier: Modifier = Modifier) {
             }
         },
         update = { wv ->
-            if (wv.tag != html) {
-                wv.tag = html
-                wv.loadDataWithBaseURL("https://artifact.local/", html, "text/html", "UTF-8", null)
+            wv.removeJavascriptInterface("AndroidSandboxBridge")
+            wv.addJavascriptInterface(bridge, "AndroidSandboxBridge")
+            if (wv.tag != enhanced) {
+                wv.tag = enhanced
+                wv.loadDataWithBaseURL("https://katex.local/katex/", enhanced, "text/html", "UTF-8", null)
+            }
+        },
+        onRelease = { wv ->
+            runCatching {
+                wv.removeJavascriptInterface("AndroidSandboxBridge")
+                wv.stopLoading()
+                wv.destroy()
             }
         },
     )

@@ -1,17 +1,17 @@
 {
-    "versionCode":  16,
-    "versionName":  "1.0.15",
-    "releaseDate":  "2026-12-23",
+    "versionCode":  17,
+    "versionName":  "1.0.16",
+    "releaseDate":  "2026-12-24",
     "mandatory":  false,
     "changelog":  [
-                      "彻底修复电脑端 AI 问答发送消息后页面向上飘逸无法回滚及「按题型分类」右侧空白问题",
-                      "全端真题选择题升级为可点击选项卡片，支持即时判题高亮与快捷键作答",
-                      "手机端 AI 问答新增相册上传图片与对话气泡回显，并在回复顶部透传实时联网检索词明细",
-                      "升级 Tavily 联网检索为双语多查询 advanced 深搜（含 AA 榜英文官方榜单词自动扩展）",
-                      "平板端全面适配电脑级左侧导航与左右分栏，新增触屏/手写笔多页草稿纸（画笔/荧光笔/橡皮/缩放平移/拖拽调宽）"
+                      "AI 问答新增嵌入式隔离 HTML 视觉沙箱（简介重点模式启用 answer-me-with-html 卡片渲染，内置离线 KaTeX 与自动高度），并全面升级 GFM 表格/分割线排版",
+                      "彻底修复手机端长回答变空白（Android 10+ 硬件加速 + 长文本安全分段）及切换模式自动开启新会话",
+                      "新增全端「公式默写库」模块：完整内置 108 题考研数学核心公式默写大全 + 53 题 26 版一见一想（支持抽背、进度持久化与手机/平板手写默写草稿纸）",
+                      "升级 3D 首页为六种动态天气与对应环境音效（自动 / 晴天 / 微雨 / 暴雨 / 冰雹 / 飘雪）",
+                      "新增管理员「月度总结报告签发」（单月数据严格隔离，与年度签发并存）并修复真题选择题「重选」后残留高亮及解析未收起问题"
                   ],
-    "sha256":  "6eb3ef6c2934fd8241a53037c3a79da76689f043072a4a580023157d5b118e68",
-    "fileSizeBytes":  13458712,
+    "sha256":  "24ee62ef3d29748264ceba94a84bed56e7dfc0eb864eaa78a165068fbff4347d",
+    "fileSizeBytes":  13526071,
     "downloadUrls":  [
                          "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
                          "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

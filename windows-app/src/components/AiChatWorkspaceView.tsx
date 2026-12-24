@@ -103,6 +103,104 @@ const DEFAULT_TWO_MODES: AiPersona[] = [
   },
 ];
 
+function preRenderKatexInHtml(html: string): string {
+  const katexObj = (window as unknown as { katex?: { renderToString: (tex: string, opts: Record<string, unknown>) => string } }).katex;
+  if (!katexObj || typeof katexObj.renderToString !== 'function') return html;
+  // Split out <style> and <script> blocks so CSS/JS is never touched
+  const parts = html.split(/(<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi);
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      // Render $$...$$ display math first, then $...$ inline math
+      let out = part.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => {
+        try {
+          return katexObj.renderToString(tex.trim(), { displayMode: true, throwOnError: false, strict: false });
+        } catch {
+          return _;
+        }
+      });
+      out = out.replace(/(?<!\\)\$([^$\n<>]+?)\$/g, (_, tex) => {
+        try {
+          return katexObj.renderToString(tex.trim(), { displayMode: false, throwOnError: false, strict: false });
+        } catch {
+          return _;
+        }
+      });
+      return out;
+    })
+    .join('');
+}
+
+function enhanceSandboxHtml(rawHtml: string, frameId: string): string {
+  // Resolve local katex asset URL relative to the Electron / web origin so offline math works in sandbox!
+  const baseHref = typeof window !== 'undefined' ? new URL('./', window.location.href).href : './';
+  const katexHead = `
+    <base href="${baseHref}" />
+    <link rel="stylesheet" href="./katex/katex.min.css" />
+    <script src="./katex/katex.min.js"></script>
+    <script src="./katex/auto-render.min.js"></script>
+    <style>
+      html, body { box-sizing: border-box; max-width: 100%; overflow-x: auto; }
+      *, *::before, *::after { box-sizing: border-box; }
+      table { border-collapse: collapse; width: 100%; }
+    </style>
+  `;
+  const bridgeScript = `
+    <script>
+      (function() {
+        var fid = ${JSON.stringify(frameId)};
+        function postH() {
+          try {
+            var h = Math.max(
+              document.body ? document.body.scrollHeight : 0,
+              document.documentElement ? document.documentElement.scrollHeight : 0
+            );
+            if (h > 40) window.parent.postMessage({ type: 'ycc-sandbox-height', id: fid, height: h }, '*');
+          } catch (e) {}
+        }
+        function initMath() {
+          try {
+            if (typeof renderMathInElement === 'function') {
+              renderMathInElement(document.body, {
+                delimiters: [
+                  { left: '$$', right: '$$', display: true },
+                  { left: '$', right: '$', display: false },
+                  { left: '\\\\(', right: '\\\\)', display: false },
+                  { left: '\\\\[', right: '\\\\]', display: true }
+                ],
+                throwOnError: false,
+                strict: false
+              });
+            }
+          } catch (e) {}
+          postH();
+          setTimeout(postH, 160);
+          setTimeout(postH, 480);
+        }
+        window.addEventListener('load', initMath);
+        if (document.readyState === 'complete') initMath();
+        if (typeof ResizeObserver !== 'undefined') {
+          try { new ResizeObserver(postH).observe(document.documentElement); } catch (e) {}
+        }
+      })();
+    </script>
+  `;
+  let doc = preRenderKatexInHtml(rawHtml || '');
+  if (/<head[\s>]/i.test(doc)) {
+    doc = doc.replace(/<head([\s>])/i, `<head$1${katexHead}`);
+  } else if (/<html[\s>]/i.test(doc)) {
+    doc = doc.replace(/<html([^>]*)>/i, `<html$1><head>${katexHead}</head>`);
+  } else {
+    doc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" />${katexHead}</head><body>${doc}</body></html>`;
+  }
+  if (/<\/body>/i.test(doc)) {
+    doc = doc.replace(/<\/body>/i, `${bridgeScript}</body>`);
+  } else {
+    doc += bridgeScript;
+  }
+  return doc;
+}
+
 const HtmlArtifactCard: React.FC<{
   html: string;
   onFullscreen: (html: string) => void;
@@ -110,6 +208,25 @@ const HtmlArtifactCard: React.FC<{
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [frameHeight, setFrameHeight] = useState(440);
+  const frameIdRef = useRef(`sb-${Math.random().toString(36).slice(2, 10)}`);
+
+  const enhancedHtml = useMemo(
+    () => enhanceSandboxHtml(html, frameIdRef.current),
+    [html]
+  );
+
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (d && d.type === 'ycc-sandbox-height' && d.id === frameIdRef.current && typeof d.height === 'number') {
+        const clamped = Math.max(200, Math.min(1400, Math.ceil(d.height) + 18));
+        setFrameHeight(clamped);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
 
   const handleDownload = () => {
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
@@ -131,7 +248,7 @@ const HtmlArtifactCard: React.FC<{
   return (
     <div
       style={{
-        marginTop: 14,
+        marginTop: 10,
         borderRadius: 14,
         border: '1px solid var(--hairline)',
         background: 'var(--paper-elevated)',
@@ -150,14 +267,14 @@ const HtmlArtifactCard: React.FC<{
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'inline-flex', gap: 4 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <button
             type="button"
             className={`btn btn-sm ${tab === 'preview' ? 'btn-primary' : ''}`}
             onClick={() => setTab('preview')}
           >
             <Eye size={12.5} />
-            预览
+            沙箱渲染
           </button>
           <button
             type="button"
@@ -184,7 +301,7 @@ const HtmlArtifactCard: React.FC<{
             <Download size={12.5} />
             下载
           </button>
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onFullscreen(html)}>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => onFullscreen(enhancedHtml)}>
             <Maximize2 size={12.5} />
             全屏
           </button>
@@ -194,10 +311,10 @@ const HtmlArtifactCard: React.FC<{
       {tab === 'preview' ? (
         <iframe
           key={reloadKey}
-          srcDoc={html}
-          title="HTML 预览"
+          srcDoc={enhancedHtml}
+          title="隔离 HTML 沙箱渲染"
           sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
-          style={{ width: '100%', height: 420, border: 'none', display: 'block', background: '#0F141E' }}
+          style={{ width: '100%', height: frameHeight, border: 'none', display: 'block', background: '#F6F4EE', transition: 'height 180ms ease' }}
         />
       ) : (
         <pre
@@ -339,6 +456,16 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
     setMessages([]);
     setInputText('');
     setAttachedImageBase64(null);
+  };
+
+  const handleSwitchMode = (modeId: string) => {
+    if (modeId === activeModeId) return;
+    setActiveModeId(modeId);
+    // Switching to another mode starts a fresh conversation (keeps previous session in history)
+    if (activeSessionId || messages.length > 0) {
+      setActiveSessionId(null);
+      setMessages([]);
+    }
   };
 
   const handleAttachImage = async () => {
@@ -597,7 +724,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => setActiveModeId(m.id)}
+                    onClick={() => handleSwitchMode(m.id)}
                     style={{
                       textAlign: 'left',
                       padding: '8px 11px',
@@ -722,7 +849,7 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => setActiveModeId(m.id)}
+                    onClick={() => handleSwitchMode(m.id)}
                     style={{
                       padding: '5px 13px',
                       borderRadius: 999,
@@ -909,7 +1036,15 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                                   </span>
                                 </div>
                               )}
-                              {msg.content && <MathBlock content={msg.content} fontSizePx={15} />}
+                              {(() => {
+                                const proseText = artifact
+                                  ? (msg.content || '')
+                                      .replace(/```html[\s\S]*?```/gi, '')
+                                      .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, '')
+                                      .trim()
+                                  : msg.content || '';
+                                return proseText ? <MathBlock content={proseText} fontSizePx={15} /> : null;
+                              })()}
                               {msg.sources && msg.sources.length > 0 && (
                                 <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
                                   <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
