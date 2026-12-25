@@ -17,6 +17,7 @@ function renderKatexInElement(el: HTMLElement | null) {
         { left: '\\(', right: '\\)', display: false },
         { left: '\\[', right: '\\]', display: true },
       ],
+      output: 'html',
       throwOnError: false,
       strict: false,
     });
@@ -65,22 +66,13 @@ export const OptionsGrid: React.FC<OptionsGridProps> = ({
   revealResult = false,
   onSelect,
 }) => {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    renderKatexInElement(el);
-  }, [options]);
-
   if (!options || options.length === 0) return null;
 
   return (
-    <div ref={ref} className="opt-grid">
+    <div className="opt-grid">
       {options.map((raw, idx) => {
         const { letter, body } = parseOptionParts(raw, idx);
         const upper = letter.toUpperCase();
-        const html = escapeHtmlKeepingMath(normalizeLatexForKatex(body));
         const isSelected = selectedLetter?.toUpperCase() === upper;
         const isCorrect = correctLetter?.toUpperCase() === upper;
 
@@ -100,7 +92,7 @@ export const OptionsGrid: React.FC<OptionsGridProps> = ({
             onClick={() => onSelect?.(upper)}
           >
             <span className="opt-badge">{upper}</span>
-            <div className="opt-body" dangerouslySetInnerHTML={{ __html: html }} />
+            <MathBlock content={body} className="opt-body" />
           </button>
         );
       })}

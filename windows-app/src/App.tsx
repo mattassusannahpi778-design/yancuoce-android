@@ -77,7 +77,7 @@ const INITIAL_STORE: PersistedDesktopState = {
 export const App: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
   const [store, setStore] = useState<PersistedDesktopState>(INITIAL_STORE);
-  const [appVersion, setAppVersion] = useState('1.0.17');
+  const [appVersion, setAppVersion] = useState('1.0.18');
 
   const [activeTab, setActiveTab] = useState<MainTab>('feedback');
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('exams');
@@ -711,6 +711,7 @@ export const App: React.FC = () => {
                     e.currentTarget.style.setProperty('--gy', `${e.clientY - rect.top}px`);
                   }}
                 >
+                  <div className="liquid-glass-backdrop" aria-hidden="true" />
                   <div
                     className="liquid-pill-indicator"
                     aria-hidden="true"

@@ -1421,7 +1421,8 @@ async def sync_push(
             existing.specific_pattern = item.get("specific_pattern", existing.specific_pattern)
             existing.trap_summary = item.get("trap_summary", existing.trap_summary)
             existing.mistake_count = int(item.get("mistake_count", existing.mistake_count))
-            existing.deleted = bool(item.get("deleted", existing.deleted))
+            # Monotonic tombstone: once deleted on any device, never resurrect via stale sync push
+            existing.deleted = bool(existing.deleted or item.get("deleted", False))
             existing.updated_at = now
         upserted_nodes += 1
 
@@ -1474,7 +1475,8 @@ async def sync_push(
             existing.fsrs_difficulty = float(item.get("fsrs_difficulty", existing.fsrs_difficulty))
             existing.fsrs_reps = int(item.get("fsrs_reps", existing.fsrs_reps))
             existing.fsrs_lapses = int(item.get("fsrs_lapses", existing.fsrs_lapses))
-            existing.deleted = bool(item.get("deleted", existing.deleted))
+            # Monotonic tombstone: once deleted on any device, never resurrect via stale sync push
+            existing.deleted = bool(existing.deleted or item.get("deleted", False))
             existing.updated_at = now
         upserted_mistakes += 1
 

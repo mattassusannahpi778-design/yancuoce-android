@@ -724,6 +724,21 @@ fun AiChatScreen(
                                                 )
                                             }
                                         }
+                                        if (msg.sandboxSummary.isNotBlank()) {
+                                            Spacer(Modifier.height(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = palette.jadeMastery.copy(alpha = 0.12f),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = ">_ ${msg.sandboxSummary}",
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.jadeMastery,
+                                                )
+                                            }
+                                        }
                                         if (msg.searchQueries.isNotEmpty()) {
                                             Spacer(Modifier.height(6.dp))
                                             Surface(

@@ -78,9 +78,9 @@ def _docker_base_cmd() -> list[str]:
         "--pids-limit=64",
         "--read-only",
         "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=128m",
+        "/tmp:rw,noexec,nosuid,size=128m,mode=1777",
         "--tmpfs",
-        "/work:rw,noexec,nosuid,size=64m",
+        "/work:rw,noexec,nosuid,size=64m,uid=10001,gid=10001,mode=1777",
         SANDBOX_IMAGE,
     ]
 
@@ -187,6 +187,8 @@ async def compile_html_in_sandbox(raw_html: str) -> tuple[str, bool]:
             "--cpus=1.0",
             "--pids-limit=32",
             "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,size=32m,mode=1777",
             "--entrypoint",
             "node",
             SANDBOX_IMAGE,
@@ -206,38 +208,36 @@ async def run_sandbox_self_test() -> dict[str, Any]:
       3. Compiles a self-contained HTML report embedding the plot & KaTeX formula
     """
     test_code = """
-import math
-try:
-    import sympy as sp
-    x = sp.Symbol('x', positive=True)
-    res = sp.integrate(sp.exp(-x) * sp.sin(x), (x, 0, sp.oo))
-    print(f"SymPy 精确验证: ∫_0^∞ e^(-x) sin(x) dx = {res}")
-except Exception as e:
-    print(f"Math verify: 1/2 (sympy: {e})")
+import sympy as sp
+import numpy as np
+import matplotlib.pyplot as plt
 
-try:
-    import numpy as np
-    import matplotlib.pyplot as plt
-    xs = np.linspace(0, 8, 400)
-    ys = np.exp(-xs) * np.sin(xs)
-    fig, ax = plt.subplots(figsize=(6.4, 3.2))
-    ax.plot(xs, ys, color='#1A4B8C', linewidth=2.4, label=r'$f(x) = e^{-x}\\sin x$')
-    ax.fill_between(xs, 0, ys, where=(ys >= 0), color='#1A4B8C', alpha=0.16)
-    ax.fill_between(xs, 0, ys, where=(ys < 0), color='#C02C20', alpha=0.14)
-    ax.axhline(0, color='#4F545E', linewidth=0.9)
-    ax.set_title('Linux 沙箱实时渲染 · 衰减振荡积分面积示意', fontsize=11, fontweight='bold')
-    ax.set_xlabel('x')
-    ax.set_ylabel('f(x)')
-    ax.grid(True)
-    ax.legend(frameon=True, facecolor='#FFFFFF')
-    plt.tight_layout()
-    plt.savefig('sandbox_test_plot.png', dpi=160)
-    print("Matplotlib 图表已生成: sandbox_test_plot.png")
-except Exception as e:
-    print(f"Plot skipped: {e}")
+x = sp.Symbol('x', positive=True)
+res = sp.integrate(sp.exp(-x) * sp.sin(x), (x, 0, sp.oo))
+print(f"SymPy 精确验证: ∫_0^∞ e^(-x) sin(x) dx = {res}")
+
+xs = np.linspace(0, 8, 400)
+ys = np.exp(-xs) * np.sin(xs)
+fig, ax = plt.subplots(figsize=(6.4, 3.2))
+ax.plot(xs, ys, color='#1A4B8C', linewidth=2.4, label=r'$f(x) = e^{-x}\\sin x$')
+ax.fill_between(xs, 0, ys, where=(ys >= 0), color='#1A4B8C', alpha=0.16)
+ax.fill_between(xs, 0, ys, where=(ys < 0), color='#C02C20', alpha=0.14)
+ax.axhline(0, color='#4F545E', linewidth=0.9)
+ax.set_title('Linux 沙箱实时渲染 · 衰减振荡积分面积示意', fontsize=11, fontweight='bold')
+ax.set_xlabel('x')
+ax.set_ylabel('f(x)')
+ax.grid(True)
+ax.legend(frameon=True, facecolor='#FFFFFF')
+plt.tight_layout()
+plt.savefig('sandbox_test_plot.png', dpi=160)
+plt.close('all')
+print("Matplotlib 图表已生成: sandbox_test_plot.png")
 """
-    py_res = await run_python_in_sandbox(test_code)
     status = await get_sandbox_status(force=True)
+    # In local dev without sympy/matplotlib, run lightweight arithmetic check; in Docker Linux run full plot+SymPy test
+    if not status.get("docker_linux_active") and not status.get("tools", {}).get("matplotlib"):
+        test_code = "import math; print(f'Python 沙箱运行正常: e^(-1)={math.exp(-1):.4f}')"
+    py_res = await run_python_in_sandbox(test_code)
     img_html = ""
     if py_res.get("images"):
         img_html = f'<img src="{py_res["images"][0]["data_uri"]}" alt="Linux Sandbox Plot" style="width:100%;border-radius:10px;border:1px solid #DCD8CC;margin-top:10px;" />'
@@ -251,10 +251,11 @@ except Exception as e:
         f"{img_html}</div></body></html>"
     )
     compiled_html, used_katex = await compile_html_in_sandbox(sample_html)
+    all_ok = bool(py_res.get("ok")) and (not status.get("docker_linux_active") or len(py_res.get("images") or []) > 0)
     return {
         "status": status,
         "python_run": {
-            "ok": py_res.get("ok"),
+            "ok": all_ok,
             "runtime": py_res.get("runtime"),
             "elapsed_ms": py_res.get("elapsed_ms"),
             "stdout": py_res.get("stdout"),

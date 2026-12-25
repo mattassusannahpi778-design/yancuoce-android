@@ -55,9 +55,22 @@ def _configure_matplotlib():
         return None
 
 
-def _collect_images(before_files: set[str]) -> list[dict[str, str]]:
+def _resolve_writable_work_dir() -> Path:
+    for cand in (WORK_DIR, Path("/tmp/ycc_work")):
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            probe = cand / ".wprobe"
+            probe.write_text("1", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return cand
+        except Exception:
+            continue
+    return Path("/tmp")
+
+
+def _collect_images(work_dir: Path, before_files: set[str]) -> list[dict[str, str]]:
     images: list[dict[str, str]] = []
-    for p in sorted(WORK_DIR.iterdir()):
+    for p in sorted(work_dir.iterdir()):
         if not p.is_file() or p.name in before_files:
             continue
         ext = p.suffix.lower()
@@ -85,9 +98,9 @@ def _collect_images(before_files: set[str]) -> list[dict[str, str]]:
 
 
 def run_python(code: str) -> dict:
-    WORK_DIR.mkdir(parents=True, exist_ok=True)
-    os.chdir(WORK_DIR)
-    before = {p.name for p in WORK_DIR.iterdir()}
+    active_dir = _resolve_writable_work_dir()
+    os.chdir(active_dir)
+    before = {p.name for p in active_dir.iterdir()}
     plt = _configure_matplotlib()
 
     stdout_buf = io.StringIO()
@@ -96,26 +109,31 @@ def run_python(code: str) -> dict:
     sys.stdout, sys.stderr = stdout_buf, stderr_buf
     ok = True
     try:
-        glb = {"__name__": "__main__", "WORK_DIR": str(WORK_DIR)}
+        glb = {"__name__": "__main__", "WORK_DIR": str(active_dir)}
         exec(compile(code, "<sandbox_python>", "exec"), glb, glb)
         # Auto-export any open matplotlib figures that weren't explicitly saved
         if plt is not None:
             fignums = list(plt.get_fignums())
-            after_now = {p.name for p in WORK_DIR.iterdir()} - before
+            after_now = {p.name for p in active_dir.iterdir()} - before
             has_img = any(Path(n).suffix.lower() in {".png", ".svg", ".jpg"} for n in after_now)
             if fignums and not has_img:
                 for idx, num in enumerate(fignums, start=1):
                     fig = plt.figure(num)
-                    out_path = WORK_DIR / f"figure_{idx}.png"
+                    out_path = active_dir / f"figure_{idx}.png"
                     fig.savefig(out_path, bbox_inches="tight", dpi=160)
             plt.close("all")
     except Exception:
         ok = False
         traceback.print_exc(file=stderr_buf)
+        if plt is not None:
+            try:
+                plt.close("all")
+            except Exception:
+                pass
     finally:
         sys.stdout, sys.stderr = old_out, old_err
 
-    images = _collect_images(before)
+    images = _collect_images(active_dir, before)
     return {
         "ok": ok,
         "stdout": stdout_buf.getvalue()[:8000],

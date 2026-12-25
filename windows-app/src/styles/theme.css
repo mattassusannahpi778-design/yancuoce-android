@@ -86,6 +86,11 @@ html, body, #root {
   font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  -webkit-app-region: no-drag;
+}
+
+button, input, select, textarea, a, .workspace-shell, .liquid-rail-stage, .workspace-rail, .workspace-main {
+  -webkit-app-region: no-drag;
 }
 
 .tnum {
@@ -142,7 +147,10 @@ html, body, #root {
   color: var(--night-ink);
 }
 
-.titlebar-nodrag {
+.titlebar-nodrag,
+.titlebar button,
+.titlebar a,
+.titlebar input {
   -webkit-app-region: no-drag;
 }
 
@@ -751,6 +759,26 @@ dialog.app-modal::backdrop {
   gap: 4px;
   border-radius: 26px;
   border: 1px solid rgba(255, 255, 255, 0.72);
+  background: transparent;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    inset 1px 0 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(16, 26, 52, 0.08),
+    0 16px 38px rgba(18, 28, 54, 0.11),
+    0 2px 8px rgba(18, 28, 54, 0.05);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+  --gx: 50%;
+  --gy: 20%;
+}
+
+/* Dedicated pointer-events:none backdrop layer isolates Chromium backdrop-filter compositing from clickable buttons */
+.liquid-glass-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
   background: linear-gradient(
     165deg var(--in-oklab),
     rgba(255, 255, 255, 0.66) 0%,
@@ -759,19 +787,18 @@ dialog.app-modal::backdrop {
   );
   backdrop-filter: blur(28px) saturate(210%) brightness(1.05);
   -webkit-backdrop-filter: blur(28px) saturate(210%) brightness(1.05);
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
-    inset 1px 0 0 rgba(255, 255, 255, 0.55),
-    inset 0 -1px 0 rgba(16, 26, 52, 0.08),
-    0 16px 38px rgba(18, 28, 54, 0.11),
-    0 2px 8px rgba(18, 28, 54, 0.05);
-  overflow: hidden;
-  --gx: 50%;
-  --gy: 20%;
 }
 
 :root[data-theme="dark"] .workspace-rail.liquid-glass-rail {
   border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45),
+    0 18px 42px rgba(0, 0, 0, 0.42);
+}
+
+:root[data-theme="dark"] .liquid-glass-backdrop {
   background: linear-gradient(
     165deg var(--in-oklab),
     rgba(36, 44, 62, 0.62) 0%,
@@ -780,11 +807,6 @@ dialog.app-modal::backdrop {
   );
   backdrop-filter: blur(30px) saturate(190%) brightness(0.96);
   -webkit-backdrop-filter: blur(30px) saturate(190%) brightness(0.96);
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
-    inset 1px 0 0 rgba(255, 255, 255, 0.12),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.45),
-    0 18px 42px rgba(0, 0, 0, 0.42);
 }
 
 /* Interactive cursor-tracking specular refraction light */
@@ -873,8 +895,33 @@ dialog.app-modal::backdrop {
   letter-spacing: 0.02em;
   cursor: pointer;
   position: relative;
-  z-index: 2;
+  z-index: 3;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
   transition: color 180ms ease, transform 150ms ease, background-color 180ms ease;
+}
+
+.queue-del-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 3;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.queue-del-btn:hover {
+  background: var(--seal-vermilion-soft);
+  color: var(--seal-vermilion);
+  border-color: color-mix(in oklab, var(--seal-vermilion) 28%, transparent);
 }
 
 .rail-btn:hover:not(.active) {

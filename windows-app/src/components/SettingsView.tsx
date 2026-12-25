@@ -871,7 +871,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     title="Linux 沙箱实测结果"
                     sandbox="allow-scripts"
                     srcDoc={sandboxTestRes.preview_html}
-                    style={{ width: '100%', height: 320, border: '1px solid var(--hairline)', borderRadius: 8, background: '#F6F4EE' }}
+                    style={{ width: '100%', height: 420, border: '1px solid var(--hairline)', borderRadius: 8, background: '#F6F4EE' }}
                   />
                 )}
               </div>

@@ -154,6 +154,7 @@ data class CloudChatMessage(
     val modelUsed: String = "",
     val sources: List<CloudChatSource> = emptyList(),
     val searchQueries: List<String> = emptyList(),
+    val sandboxSummary: String = "",
 )
 
 data class SyncedUserProfile(
@@ -178,9 +179,9 @@ class CloudApiClient {
     }
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -1242,6 +1243,7 @@ class CloudApiClient {
                     },
                     searchQueries = (o["search_queries"]?.jsonArray ?: JsonArray(emptyList()))
                         .mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { q -> q.isNotBlank() } },
+                    sandboxSummary = parseSandboxSummary(o),
                 )
             }
         }
@@ -1300,8 +1302,24 @@ class CloudApiClient {
             },
             searchQueries = (o["search_queries"]?.jsonArray ?: JsonArray(emptyList()))
                 .mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { q -> q.isNotBlank() } },
+            sandboxSummary = parseSandboxSummary(o),
         )
         sess to (parseMsg(uObj) to parseMsg(aObj))
+    }
+
+    private fun parseSandboxSummary(o: JsonObject): String {
+        val tr = runCatching { o["sandbox_trace"]?.jsonObject }.getOrNull() ?: return ""
+        val runtime = tr["runtime"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val stepsCount = runCatching { tr["steps"]?.jsonArray?.size }.getOrNull() ?: 0
+        val imgCount = tr["image_count"]?.jsonPrimitive?.intOrNull ?: 0
+        val elapsed = tr["total_elapsed_ms"]?.jsonPrimitive?.intOrNull ?: 0
+        val usedKatex = tr["used_linux_katex"]?.jsonPrimitive?.booleanOrNull == true
+        val parts = mutableListOf(if (runtime == "docker_linux") "Linux 容器沙箱已执行" else "Python 沙箱已执行")
+        if (stepsCount > 0) parts.add("$stepsCount 步代码")
+        if (imgCount > 0) parts.add("生成 $imgCount 张图表")
+        if (usedKatex) parts.add("服务端 KaTeX")
+        if (elapsed > 0) parts.add("${elapsed}ms")
+        return parts.joinToString(" · ")
     }
 
     private fun extractJsonObject(raw: String): JsonObject {

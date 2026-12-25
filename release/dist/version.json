@@ -1,15 +1,15 @@
 {
-  "versionCode": 18,
-  "versionName": "1.0.17",
+  "versionCode": 19,
+  "versionName": "1.0.18",
   "releaseDate": "2026-12-25",
   "mandatory": false,
   "changelog": [
-    "3D 首页「晴天」模式重做：蔚蓝晴空、3D 炽白暖阳太阳光球与柔光日晕、干燥阳光路面与真实建筑日照阴影，告别黑夜底色",
-    "复习模块（Windows 桌面端 + Android 手机/平板端 + 云端）新增错题删除功能与二次确认弹窗，删除后全端实时同步并自动更新考点统计",
-    "AI 问答接入真实「隔离 Linux 容器执行沙箱」（Debian 12 + Python/Matplotlib/SymPy/Graphviz/服务端 KaTeX + 中文字体）与执行日志查看，同时根治 HTML 沙箱 KaTeX 重影及不等式（< / >）乱码",
-    "Windows 桌面端与 Android 平板端左侧导航栏全新升级为 iOS 级「液态玻璃」质感：实时渐变模糊背景折射、弹簧物理滑动透镜与光标高光跟随"
+    "彻底修复 Windows 无边框窗口在 150% DPI 下左侧液态玻璃导航键及复习队列左侧删除键被吞没的问题（移除冲突 titleBarStyle、分离 backdrop-filter 图层并全量显式 no-drag，经真实 Win32 鼠标点击全量实测通过）",
+    "彻底修复 Docker Linux 容器沙箱写入 `/work` 报 `Permission denied` 的挂载权限缺陷（为 `/work` 与 `/tmp` tmpfs 显式指定 `uid=10001,gid=10001,mode=1777`），Matplotlib 绘图与 SymPy 符号验算全链跑通",
+    "修复真题选择题点击选项后 KaTeX 公式退回原始 `$...$` 的重渲染 Bug，全局启用 KaTeX `output: 'html'`，并让复习页失误点笔记也支持 KaTeX 渲染与清洁摘要预览",
+    "修复跨端同步可能复活已删除错题的墓碑竞态 Bug，并将 Android 网络读超时提升至 120s、同步展示 Linux 容器沙箱执行状态"
   ],
-  "sha256": "be1c1d6d4726fcc01bad89dedecc2e0175ef7cf6d6c8dbdebf21b734820e12f7",
+  "sha256": "f314463b3051ddd59b9bda96d4a9e15edabc59eb7f2be383546b890e24ea6f87",
   "fileSizeBytes": 13528931,
   "downloadUrls": [
     "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",

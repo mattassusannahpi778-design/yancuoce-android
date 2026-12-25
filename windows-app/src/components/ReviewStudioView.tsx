@@ -199,24 +199,16 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
                     {isDue && <span className="badge badge-seal">到期</span>}
                     <button
                       type="button"
+                      className="queue-del-btn"
                       title="删除此复习题"
                       aria-label="删除此复习题"
+                      onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         setConfirmDeleteItem(m);
                       }}
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: 'var(--ink-muted)',
-                        cursor: 'pointer',
-                        padding: 4,
-                        borderRadius: 6,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                      }}
                     >
-                      <Trash2 size={13.5} />
+                      <Trash2 size={14.5} />
                     </button>
                   </div>
                   <div
@@ -231,7 +223,7 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
                       WebkitBoxOrient: 'vertical',
                     }}
                   >
-                    {m.stem_latex}
+                    {(m.stem_latex || '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim()}
                   </div>
                   <div className="tnum" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 5 }}>
                     已复盘 {m.fsrs_reps} 次 · 失手 {m.wrong_count} 次
@@ -295,8 +287,8 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
 
               {current.user_wrong_note && (
                 <div style={{ marginTop: 14, padding: '10px 14px', borderRadius: 9, background: 'var(--seal-vermilion-soft)', color: 'var(--seal-vermilion)', fontSize: 13 }}>
-                  <strong>当时失误点：</strong>
-                  {current.user_wrong_note}
+                  <strong style={{ display: 'block', marginBottom: 4 }}>当时失误点：</strong>
+                  <MathBlock content={current.user_wrong_note} fontSizePx={13.5} />
                 </div>
               )}
             </article>
