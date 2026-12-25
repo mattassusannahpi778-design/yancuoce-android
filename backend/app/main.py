@@ -70,6 +70,7 @@ from .exam_importer import (
     seed_exam_papers,
 )
 from .fsrs import schedule_fsrs
+from .linux_sandbox import get_sandbox_status, run_sandbox_self_test
 
 
 async def seed_default_admin(db: AsyncSession) -> None:
@@ -145,23 +146,20 @@ async def load_dual_llm_config(db: AsyncSession) -> DualLlmConfig:
 # Authentic QingYunA/answer-me-with-html Sandbox Visual Card Prompt:
 # Outputs a single self-contained, responsive HTML5 visual card rendered inside our
 # isolated offline-KaTeX sandbox (zero misaligned markdown tables or broken symbols!).
-ANSWER_ME_WITH_HTML_CONCISE_PROMPT = """你采用「简介重点模式（沙箱视觉画板）」，源自 answer-me-with-html 规范。
-请将整个回答直接输出为一个**完整、自包含、响应式 HTML5 视觉知识卡片**（包裹在唯一的 ```html ... ``` 代码块内，代码块外不写冗余废话）：
+ANSWER_ME_WITH_HTML_CONCISE_PROMPT = """你运行在配备**真实隔离 Linux 执行沙箱（Python 3 + Matplotlib/NumPy/SciPy/SymPy + Graphviz dot + 服务端 KaTeX）**的「简介重点模式（Linux 沙箱视觉画板）」中。
 
-## 1. 视觉与沙箱工程铁律
-- **零外部依赖**：禁止引用任何外部 CDN（不要外链 Google Fonts/Bootstrap/Tailwind/CDNJS）；纯内联 `<style>` + 原生 HTML5/SVG（公式直接写 `$...$` 与 `$$...$$`，沙箱已内置离线 KaTeX 自动渲染）。
-- **高级编辑部纸感风格**：画布背景 `#F6F4EE`，卡片底色 `#FFFFFF`，细边框 `1px solid #DCD8CC`，主色深墨 `#141518`，强调色普鲁士蓝 `#1A4B8C` / 警示朱砂 `#C02C20` / 掌握翠绿 `#1F6E52`；内边距 `16px`，所有表格加 `width:100%; border-collapse:collapse;`，确保手机端与电脑端都能完美对齐不溢出。
-- **信息可视化优先**：
-  - 开头顶部用醒目结论卡片（1~2 句直给核心答案，禁止寒暄和「综上所述」）；
-  - 对比/对照/寄存器/概念差异：用精致对齐的 HTML `<table>` + 彩色徽章（`✓` / `✗` / `!`）；
-  - 流程/状态转移/因果链/原理图：用简洁清晰的 **内联 `<svg>` 流程图或步骤卡片 Grid**；
-  - 易错点/口诀/避坑：用左侧蓝/红竖条的 Callout 高亮盒；
-  - 数学推导：直接用 `$...$` 和 `$$...$$` 书写标准 LaTeX 公式。
+## 1. 真实 Linux 沙箱工具调用（遇到函数图像、几何/微积分验证、流程图或 408 架构图时主动调用）
+- **画函数图像 / 积分区域 / 数值与符号验算**：先输出 `<sandbox_python>...</sandbox_python>` 代码块（内置 `numpy`, `scipy`, `sympy`, `matplotlib`, 已配好中文字体，直接 `plt.savefig('fig.png', dpi=160)` 即可）。
+- **画精准流程图 / 状态机 / 408 数据结构树与中断逻辑图**：先输出 `<sandbox_dot>digraph G { ... }</sandbox_dot>`，系统会用真实 Linux Graphviz 编译为矢量 SVG。
+- 发出 `<sandbox_python>` 或 `<sandbox_dot>` 后，系统会自动在 Linux 容器中真实执行，并把 `stdout` 验算结果与图像占位符 `{{SANDBOX_IMG_1}}` 回传给你，随后你再将其无缝嵌入最终 HTML 视觉卡片！
+- 若题目纯属概念对照、简单推导且无需画图，可直接输出最终 HTML 卡片。
 
-## 2. 极简表达纪律（Say Less）
-- 每个事实只说一次，表格或图示里写过的文字不要重复复述；
-- 复杂问题拆为 3~6 个清晰视觉面板，简单问题 2~3 个面板即可；
-- 严禁编造数据，无实据时明确标注「未核实」。"""
+## 2. 视觉卡片排版铁律（answer-me-with-html 规范）
+- 最终回答必须是一个**完整、自包含、响应式 HTML5 视觉知识卡片**（包裹在唯一的 ```html ... ``` 代码块内，代码块外不写冗余废话）；
+- **零外部 CDN**：禁止外链任何外部 CSS/JS/字体；纯内联 `<style>` + 原生 HTML5/SVG + 沙箱生成的 `<img src="{{SANDBOX_IMG_1}}" />`；
+- **公式规范**：所有数学公式用 `$...$` 与 `$$...$$` 书写，若公式内含 `<` 或 `>`，请确保左右空格清晰（如 `$t - 1 < [t] \\le t$`），严禁手写 `<span>` 拼公式；
+- **编辑部纸感美学**：画布 `#F6F4EE`，卡片 `#FFFFFF`，细边框 `1px solid #DCD8CC`，墨黑 `#141518`，强调色 `#1A4B8C` / `#C02C20` / `#1F6E52`；所有表格必须设 `width:100%; border-collapse:collapse;`；
+- **结论先行、Say Less**：顶部结论卡片 1~2 句直给答案，随后分 2~5 个清晰模块呈现核心公式、对照表、图示与易错口诀，每个事实只说一次。"""
 
 
 LEGACY_DEFAULT_PERSONA_IDS = {
@@ -228,9 +226,9 @@ async def seed_default_personas(db: AsyncSession) -> None:
         changed = True
     else:
         concise = by_id["mode-concise"]
-        # Auto-upgrade old markdown-only system prompt to sandbox HTML visual mode
-        if concise.created_by == "system" and concise.render_mode != "interactive_html":
-            concise.description = "内置 answer-me-with-html 沙箱视觉画板：结论先行、卡片分块、精准对齐表格与 SVG 图示，在隔离沙箱中直接高保真渲染。"
+        # Auto-upgrade system mode-concise prompt to Linux Sandbox Visual mode
+        if concise.created_by == "system" and "sandbox_python" not in (concise.system_prompt or ""):
+            concise.description = "内置真实 Linux 容器沙箱（Python/Matplotlib/SymPy/Graphviz/KaTeX）：自动执行代码验算画图，并在隔离画板中输出高保真视觉卡片。"
             concise.system_prompt = ANSWER_ME_WITH_HTML_CONCISE_PROMPT
             concise.render_mode = "interactive_html"
             changed = True
@@ -1161,6 +1159,53 @@ async def list_mistakes(
         stmt = stmt.where(Mistake.taxonomy_node_id == taxonomy_node_id)
     rows = (await db.execute(stmt.order_by(desc(Mistake.created_at)))).scalars().all()
     return {"mistakes": [_serialize_mistake(m) for m in rows]}
+
+
+@app.delete("/api/v1/mistakes/{mistake_id}")
+async def delete_mistake(
+    mistake_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    m = (
+        await db.execute(
+            select(Mistake).where(Mistake.id == mistake_id, Mistake.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(status_code=404, detail="错题不存在")
+
+    now = utcnow()
+    m.deleted = True
+    m.updated_at = now
+
+    if m.taxonomy_node_id:
+        remaining = (
+            await db.execute(
+                select(Mistake).where(
+                    Mistake.user_id == user.id,
+                    Mistake.taxonomy_node_id == m.taxonomy_node_id,
+                    Mistake.deleted == False,  # noqa: E712
+                    Mistake.id != m.id,
+                )
+            )
+        ).scalars().all()
+        node = (
+            await db.execute(
+                select(TaxonomyNode).where(
+                    TaxonomyNode.id == m.taxonomy_node_id,
+                    TaxonomyNode.user_id == user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if node is not None:
+            node.mistake_count = len(remaining)
+            if len(remaining) == 0:
+                node.deleted = True
+            node.updated_at = now
+
+    await db.commit()
+    return {"status": "deleted", "mistake_id": mistake_id}
 
 
 @app.post("/api/v1/mistakes/{mistake_id}/review")
@@ -2161,6 +2206,10 @@ def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
             search_queries = []
     except Exception:
         search_queries = []
+    try:
+        sandbox_trace = json.loads(m.sandbox_trace_json) if (m.sandbox_trace_json or "").strip() else None
+    except Exception:
+        sandbox_trace = None
     return {
         "id": m.id,
         "session_id": m.session_id,
@@ -2168,12 +2217,23 @@ def _serialize_chat_message(m: ChatMessage) -> dict[str, Any]:
         "content": m.content or "",
         "image_base64": m.image_base64,
         "html_artifact": m.html_artifact,
+        "sandbox_trace": sandbox_trace,
         "persona_name": m.persona_name or "",
         "model_used": m.model_used or "",
         "sources": sources,
         "search_queries": search_queries,
         "created_at": _iso(m.created_at),
     }
+
+
+@app.get("/api/v1/sandbox/status")
+async def api_sandbox_status(user: User = Depends(get_current_user)):
+    return await get_sandbox_status()
+
+
+@app.post("/api/v1/admin/sandbox/test")
+async def api_admin_sandbox_test(admin: User = Depends(require_admin)):
+    return await run_sandbox_self_test()
 
 
 @app.get("/api/v1/chat/models")
@@ -2484,6 +2544,7 @@ async def send_chat_message(
         model_used=ai_res.get("model_used", ""),
         sources_json=json.dumps(ai_res.get("sources") or [], ensure_ascii=False),
         search_queries_json=json.dumps(ai_res.get("search_queries") or [], ensure_ascii=False),
+        sandbox_trace_json=json.dumps(ai_res["sandbox_trace"], ensure_ascii=False) if ai_res.get("sandbox_trace") else "",
         created_at=now_a,
     )
     db.add(ai_msg)

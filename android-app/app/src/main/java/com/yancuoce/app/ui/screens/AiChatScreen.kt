@@ -1105,7 +1105,10 @@ private fun injectSandboxKaTeXAndAutoHeight(rawHtml: String): String {
         <style>
           html, body { box-sizing: border-box; max-width: 100%; overflow-x: auto; }
           *, *::before, *::after { box-sizing: border-box; }
+          .katex-mathml { display: none !important; }
+          .katex-display { overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
           table { border-collapse: collapse; width: 100%; }
+          svg, img { max-width: 100%; height: auto; }
         </style>
     """.trimIndent()
     val bridgeScript = """
@@ -1132,6 +1135,7 @@ private fun injectSandboxKaTeXAndAutoHeight(rawHtml: String): String {
                       { left: '\\(', right: '\\)', display: false },
                       { left: '\\[', right: '\\]', display: true }
                     ],
+                    output: 'html',
                     throwOnError: false,
                     strict: false
                   });

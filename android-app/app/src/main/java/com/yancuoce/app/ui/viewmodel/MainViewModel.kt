@@ -786,6 +786,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrDefault(src)
     }
 
+    fun deleteMistake(mistakeId: String, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repo.deleteMistake(mistakeId)
+            if (ok) {
+                _toastMessage.value = "已删除该错题并同步至云端"
+                onDeleted()
+                syncInBackground()
+            }
+        }
+    }
+
     fun submitFsrsReview(mistakeId: String, rating: Int) {
         viewModelScope.launch {
             val days = repo.recordReview(mistakeId, rating)

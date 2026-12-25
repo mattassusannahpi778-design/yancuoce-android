@@ -21,10 +21,11 @@ import {
   Send,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
-import type { AiPersona, ChatMessage, ChatModelOption, ChatSession, UserProfile } from '../types';
+import type { AiPersona, ChatMessage, ChatModelOption, ChatSession, SandboxTrace, UserProfile } from '../types';
 import {
   adminUpdatePersona,
   createChatSession,
@@ -103,46 +104,146 @@ const DEFAULT_TWO_MODES: AiPersona[] = [
   },
 ];
 
-function preRenderKatexInHtml(html: string): string {
-  const katexObj = (window as unknown as { katex?: { renderToString: (tex: string, opts: Record<string, unknown>) => string } }).katex;
-  if (!katexObj || typeof katexObj.renderToString !== 'function') return html;
-  // Split out <style> and <script> blocks so CSS/JS is never touched
-  const parts = html.split(/(<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi);
+let _cachedKatexCss: string | null = null;
+let _katexCssPromise: Promise<string> | null = null;
+
+function loadInlineKatexCss(): Promise<string> {
+  if (_cachedKatexCss !== null) return Promise.resolve(_cachedKatexCss);
+  if (!_katexCssPromise) {
+    _katexCssPromise = (async () => {
+      try {
+        const resp = await fetch('./katex/katex.min.css');
+        if (!resp.ok) return '';
+        let css = await resp.text();
+        const katexDir = new URL('./katex/', window.location.href).href;
+        // Resolve relative fonts/ URLs cleanly so fonts load even inside opaque-origin srcDoc iframes
+        css = css.replace(/url\((['"]?)fonts\//g, `url($1${katexDir}fonts/`);
+        _cachedKatexCss = css;
+        return css;
+      } catch {
+        return '';
+      }
+    })();
+  }
+  return _katexCssPromise;
+}
+
+function escapeAnglesInsideMath(rawHtml: string): string {
+  // Split out <style>, <script>, <code>, <pre>, <svg> untouched
+  const parts = rawHtml.split(/(<(?:style|script|code|pre|svg)\b[^>]*>[\s\S]*?<\/(?:style|script|code|pre|svg)>)/gi);
+  const blockTagRe = /<\/?(?:div|p|span|td|th|tr|li|ul|ol|table|thead|tbody|h[1-6]|br|hr|section|article|header|footer|strong|em|img|svg|a|blockquote)\b/i;
   return parts
     .map((part, idx) => {
       if (idx % 2 === 1) return part;
-      // Render $$...$$ display math first, then $...$ inline math
-      let out = part.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => {
-        try {
-          return katexObj.renderToString(tex.trim(), { displayMode: true, throwOnError: false, strict: false });
-        } catch {
-          return _;
-        }
+      // Escape '<' inside $$...$$ and $...$ when it is a math inequality (e.g. $t-1 < [t] \le t$, $m>0$), NOT an HTML tag
+      let out = part.replace(/\$\$([\s\S]+?)\$\$/g, (m, tex) => {
+        if (blockTagRe.test(tex)) return m;
+        return `$$${tex.replace(/</g, '&lt;').replace(/>/g, '&gt;')}$$`;
       });
-      out = out.replace(/(?<!\\)\$([^$\n<>]+?)\$/g, (_, tex) => {
-        try {
-          return katexObj.renderToString(tex.trim(), { displayMode: false, throwOnError: false, strict: false });
-        } catch {
-          return _;
-        }
+      out = out.replace(/(?<!\\)\$([^$\n]{1,360}?)\$/g, (m, tex) => {
+        if (blockTagRe.test(tex)) return m;
+        return `$${tex.replace(/</g, '&lt;').replace(/>/g, '&gt;')}$`;
       });
       return out;
     })
     .join('');
 }
 
-function enhanceSandboxHtml(rawHtml: string, frameId: string): string {
-  // Resolve local katex asset URL relative to the Electron / web origin so offline math works in sandbox!
+function preRenderKatexInHtml(rawHtml: string): string {
+  const katexObj = (window as unknown as { katex?: { renderToString: (tex: string, opts: Record<string, unknown>) => string } }).katex;
+  if (!katexObj || typeof katexObj.renderToString !== 'function' || typeof DOMParser === 'undefined') {
+    return rawHtml;
+  }
+  const safeHtml = escapeAnglesInsideMath(rawHtml || '');
+  const doc = new DOMParser().parseFromString(safeHtml, 'text/html');
+  const skipTags = new Set(['STYLE', 'SCRIPT', 'CODE', 'PRE', 'TEXTAREA', 'SVG', 'NOSCRIPT']);
+
+  const renderLatex = (tex: string, displayMode: boolean): string => {
+    try {
+      const cleaned = tex.trim();
+      if (!cleaned) return tex;
+      return katexObj.renderToString(cleaned, {
+        displayMode,
+        output: 'html', // Strictly HTML output: eliminates .katex-mathml double-rendering forever!
+        throwOnError: false,
+        strict: false,
+      });
+    } catch {
+      return tex;
+    }
+  };
+
+  const escapeText = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const mathTokenRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\\)\$[^$\n]+?\$)/g;
+  const textNodes: Text[] = [];
+  const walker = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const val = node.nodeValue || '';
+    if (!val.includes('$') && !val.includes('\\(') && !val.includes('\\[')) continue;
+    let p: HTMLElement | null = node.parentElement;
+    let skip = false;
+    while (p) {
+      if (skipTags.has(p.tagName) || p.classList?.contains('katex')) {
+        skip = true;
+        break;
+      }
+      p = p.parentElement;
+    }
+    if (!skip) textNodes.push(node as Text);
+  }
+
+  for (const tNode of textNodes) {
+    const text = tNode.nodeValue || '';
+    mathTokenRe.lastIndex = 0;
+    let last = 0;
+    let htmlOut = '';
+    let matched = false;
+    let m: RegExpExecArray | null;
+    while ((m = mathTokenRe.exec(text)) !== null) {
+      matched = true;
+      if (m.index > last) htmlOut += escapeText(text.slice(last, m.index));
+      const tok = m[0];
+      if (tok.startsWith('$$')) {
+        htmlOut += renderLatex(tok.slice(2, -2), true);
+      } else if (tok.startsWith('\\[')) {
+        htmlOut += renderLatex(tok.slice(2, -2), true);
+      } else if (tok.startsWith('\\(')) {
+        htmlOut += renderLatex(tok.slice(2, -2), false);
+      } else {
+        htmlOut += renderLatex(tok.slice(1, -1), false);
+      }
+      last = m.index + tok.length;
+    }
+    if (!matched) continue;
+    if (last < text.length) htmlOut += escapeText(text.slice(last));
+    const span = doc.createElement('span');
+    span.innerHTML = htmlOut;
+    const frag = doc.createDocumentFragment();
+    while (span.firstChild) frag.appendChild(span.firstChild);
+    tNode.parentNode?.replaceChild(frag, tNode);
+  }
+
+  return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
+}
+
+function enhanceSandboxHtml(rawHtml: string, frameId: string, inlineKatexCss: string): string {
   const baseHref = typeof window !== 'undefined' ? new URL('./', window.location.href).href : './';
+  const katexStyleBlock = inlineKatexCss
+    ? `<style>/* ycc-katex-inline */\n${inlineKatexCss}\n</style>`
+    : `<link rel="stylesheet" href="./katex/katex.min.css" />`;
   const katexHead = `
     <base href="${baseHref}" />
-    <link rel="stylesheet" href="./katex/katex.min.css" />
-    <script src="./katex/katex.min.js"></script>
-    <script src="./katex/auto-render.min.js"></script>
+    ${katexStyleBlock}
     <style>
       html, body { box-sizing: border-box; max-width: 100%; overflow-x: auto; }
       *, *::before, *::after { box-sizing: border-box; }
+      .katex-mathml { display: none !important; }
+      .katex-display { overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
       table { border-collapse: collapse; width: 100%; }
+      svg, img { max-width: 100%; height: auto; }
     </style>
   `;
   const bridgeScript = `
@@ -158,27 +259,15 @@ function enhanceSandboxHtml(rawHtml: string, frameId: string): string {
             if (h > 40) window.parent.postMessage({ type: 'ycc-sandbox-height', id: fid, height: h }, '*');
           } catch (e) {}
         }
-        function initMath() {
-          try {
-            if (typeof renderMathInElement === 'function') {
-              renderMathInElement(document.body, {
-                delimiters: [
-                  { left: '$$', right: '$$', display: true },
-                  { left: '$', right: '$', display: false },
-                  { left: '\\\\(', right: '\\\\)', display: false },
-                  { left: '\\\\[', right: '\\\\]', display: true }
-                ],
-                throwOnError: false,
-                strict: false
-              });
-            }
-          } catch (e) {}
+        window.addEventListener('load', function() {
           postH();
           setTimeout(postH, 160);
           setTimeout(postH, 480);
+        });
+        if (document.readyState === 'complete') {
+          postH();
+          setTimeout(postH, 160);
         }
-        window.addEventListener('load', initMath);
-        if (document.readyState === 'complete') initMath();
         if (typeof ResizeObserver !== 'undefined') {
           try { new ResizeObserver(postH).observe(document.documentElement); } catch (e) {}
         }
@@ -201,6 +290,98 @@ function enhanceSandboxHtml(rawHtml: string, frameId: string): string {
   return doc;
 }
 
+const SandboxTracePanel: React.FC<{ trace: SandboxTrace }> = ({ trace }) => {
+  const [open, setOpen] = useState(false);
+  const isDocker = trace.runtime === 'docker_linux';
+  return (
+    <div
+      style={{
+        marginBottom: 10,
+        borderRadius: 10,
+        border: '1px solid var(--hairline)',
+        background: 'var(--paper-recessed)',
+        overflow: 'hidden',
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          width: '100%',
+          padding: '7px 12px',
+          border: 'none',
+          background: 'transparent',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          cursor: 'pointer',
+          fontSize: 12,
+          color: 'var(--jade)',
+          fontWeight: 600,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Terminal size={13.5} />
+          {isDocker ? 'Linux 容器沙箱已执行' : 'Python 沙箱已执行'}
+          {trace.steps.length > 0 ? ` · ${trace.steps.length} 步代码` : ''}
+          {trace.image_count > 0 ? ` · 生成 ${trace.image_count} 张图表` : ''}
+          {trace.used_linux_katex ? ' · 服务端 KaTeX 编译' : ''}
+          {trace.total_elapsed_ms > 0 ? ` · ${trace.total_elapsed_ms}ms` : ''}
+        </span>
+        <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{open ? '收起日志' : '查看沙箱代码与输出'}</span>
+      </button>
+      {open && (
+        <div style={{ padding: '0 12px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {trace.steps.map((st, idx) => (
+            <div
+              key={idx}
+              style={{
+                borderRadius: 8,
+                background: 'var(--paper-elevated)',
+                border: '1px solid var(--hairline)',
+                padding: '8px 10px',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, color: 'var(--ink-secondary)' }}>
+                <strong>
+                  #{idx + 1} · {st.kind === 'dot' ? 'Graphviz DOT' : 'Python 3'} ({st.ok ? '成功' : '报错'})
+                </strong>
+                <span className="tnum">{st.elapsed_ms}ms</span>
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 6,
+                  background: '#111622',
+                  color: '#E6EDF3',
+                  fontSize: 11.5,
+                  overflowX: 'auto',
+                  maxHeight: 220,
+                }}
+              >
+                {st.code}
+              </pre>
+              {st.stdout && (
+                <pre style={{ margin: '6px 0 0', padding: 6, borderRadius: 6, background: 'var(--paper-canvas)', fontSize: 11.5, overflowX: 'auto' }}>
+                  {st.stdout}
+                </pre>
+              )}
+              {st.stderr && (
+                <pre style={{ margin: '6px 0 0', padding: 6, borderRadius: 6, background: 'var(--seal-vermilion-soft)', color: 'var(--seal-vermilion)', fontSize: 11.5, overflowX: 'auto' }}>
+                  {st.stderr}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const HtmlArtifactCard: React.FC<{
   html: string;
   onFullscreen: (html: string) => void;
@@ -209,11 +390,20 @@ const HtmlArtifactCard: React.FC<{
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [frameHeight, setFrameHeight] = useState(440);
+  const [inlineKatexCss, setInlineKatexCss] = useState<string>(_cachedKatexCss || '');
   const frameIdRef = useRef(`sb-${Math.random().toString(36).slice(2, 10)}`);
 
+  useEffect(() => {
+    if (!inlineKatexCss) {
+      loadInlineKatexCss().then((css) => {
+        if (css) setInlineKatexCss(css);
+      });
+    }
+  }, [inlineKatexCss]);
+
   const enhancedHtml = useMemo(
-    () => enhanceSandboxHtml(html, frameIdRef.current),
-    [html]
+    () => enhanceSandboxHtml(html, frameIdRef.current, inlineKatexCss),
+    [html, inlineKatexCss]
   );
 
   useEffect(() => {
@@ -1014,6 +1204,9 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
                               className="card"
                               style={{ padding: '18px 22px', background: 'var(--paper-elevated)' }}
                             >
+                              {msg.sandbox_trace && (
+                                <SandboxTracePanel trace={msg.sandbox_trace} />
+                              )}
                               {msg.search_queries && msg.search_queries.length > 0 && (
                                 <div
                                   style={{
@@ -1125,10 +1318,10 @@ export const AiChatWorkspaceView: React.FC<AiChatWorkspaceViewProps> = ({
       >
         {fullscreenHtml && (
           <iframe
-            srcDoc={fullscreenHtml}
+            srcDoc={enhanceSandboxHtml(fullscreenHtml, 'fullscreen', _cachedKatexCss || '')}
             title="全屏预览"
             sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
-            style={{ width: '100%', height: '76vh', border: '1px solid var(--hairline)', borderRadius: 12, background: '#0F141E' }}
+            style={{ width: '100%', height: '76vh', border: '1px solid var(--hairline)', borderRadius: 12, background: '#F6F4EE' }}
           />
         )}
       </ModalDialog>

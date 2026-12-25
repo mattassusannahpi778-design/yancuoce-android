@@ -1,7 +1,7 @@
 {
   "name": "yancuoce-desktop",
   "productName": "研错策",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "description": "研错策 — 考研真题演练、AI 三级考点归类与多端同步桌面端",
   "author": "YanCuoCe",
   "main": "electron/main.cjs",

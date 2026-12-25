@@ -369,6 +369,9 @@ private fun YanCuoCeRoot(viewModel: MainViewModel) {
                             onRunDiagnosis = viewModel::triggerDeepDiagnosis,
                             onGenerateVariant = viewModel::triggerVariantGeneration,
                             onSubmitFsrs = viewModel::submitFsrsReview,
+                            onDeleteMistake = { mid ->
+                                viewModel.deleteMistake(mid) { navController.popBackStack() }
+                            },
                         )
                     }
                 }

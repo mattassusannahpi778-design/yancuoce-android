@@ -14,6 +14,11 @@ from typing import Any
 import httpx
 
 from .config import settings
+from .linux_sandbox import (
+    compile_html_in_sandbox,
+    run_graphviz_in_sandbox,
+    run_python_in_sandbox,
+)
 
 
 @dataclass
@@ -1170,6 +1175,37 @@ async def multi_query_tavily_search(
     return merged[:max_total_results], answers
 
 
+def _extract_sandbox_blocks(text: str) -> list[tuple[str, str]]:
+    """Extract <sandbox_python>...</sandbox_python> and <sandbox_dot>...</sandbox_dot> tool calls."""
+    blocks: list[tuple[str, str]] = []
+    if not text:
+        return blocks
+    for m in re.finditer(r"<sandbox_(python|dot)>\s*([\s\S]*?)\s*</sandbox_\1>", text, flags=re.IGNORECASE):
+        kind = m.group(1).lower()
+        code = m.group(2).strip()
+        if code:
+            blocks.append((kind, code))
+    # Also tolerate fenced ```sandbox-python / ```sandbox-dot blocks
+    if not blocks:
+        for m in re.finditer(r"```sandbox-(python|dot)\s*([\s\S]*?)```", text, flags=re.IGNORECASE):
+            kind = m.group(1).lower()
+            code = m.group(2).strip()
+            if code:
+                blocks.append((kind, code))
+    return blocks[:3]
+
+
+def _substitute_sandbox_images(text: str, images: list[dict[str, Any]]) -> str:
+    if not text or not images:
+        return text
+    out = text
+    for idx, img in enumerate(images, start=1):
+        uri = str(img.get("data_uri") or "")
+        if uri:
+            out = out.replace(f"{{{{SANDBOX_IMG_{idx}}}}}", uri)
+    return out
+
+
 async def chat_with_persona(
     *,
     system_prompt: str,
@@ -1187,7 +1223,9 @@ async def chat_with_persona(
     """
     Multi-turn Q&A engine backed by Admin-managed Channel 3 + optional Channel 1 (with per-model thinking_level mapping):
       - When `system_prompt` is empty (常规模式), ZERO system prompt is injected — the model answers purely on its own.
-      - When `system_prompt` is provided (简介重点模式), ONLY that exact preset prompt is sent.
+      - When `system_prompt` is provided (简介重点模式), sends the Linux-Sandbox-enabled prompt and runs a
+        REAL multi-turn Linux Container Sandbox Agent Loop (<sandbox_python> / <sandbox_dot> -> execute in Linux
+        -> capture Matplotlib/Graphviz figures & SymPy stdout -> compile final self-contained KaTeX HTML!).
       - When `enable_web_search` is True and Tavily API key is configured, performs real-time web retrieval
         and injects numbered verifiable snippets so ANY model can answer with live citations.
     """
@@ -1276,14 +1314,99 @@ async def chat_with_persona(
             temperature=temperature,
             json_mode=False,
         )
+
+        # Real Linux Container Sandbox Agentic Execution Loop (max 2 tool rounds)
+        sandbox_steps: list[dict[str, Any]] = []
+        sandbox_images: list[dict[str, Any]] = []
+        for _round in range(2):
+            blocks = _extract_sandbox_blocks(reply_text)
+            if not blocks:
+                break
+            obs_lines: list[str] = []
+            for kind, code in blocks:
+                if kind == "dot":
+                    res = await run_graphviz_in_sandbox(code)
+                else:
+                    res = await run_python_in_sandbox(code)
+                step_imgs = res.get("images") or []
+                img_placeholders: list[str] = []
+                for im in step_imgs:
+                    sandbox_images.append(im)
+                    img_placeholders.append(f"{{{{SANDBOX_IMG_{len(sandbox_images)}}}}} ({im.get('name', 'fig')})")
+                sandbox_steps.append({
+                    "kind": kind,
+                    "runtime": res.get("runtime", "local_python"),
+                    "ok": bool(res.get("ok")),
+                    "elapsed_ms": int(res.get("elapsed_ms", 0)),
+                    "code": code[:2500],
+                    "stdout": str(res.get("stdout") or "")[:1500],
+                    "stderr": str(res.get("stderr") or "")[:1000],
+                    "image_count": len(step_imgs),
+                })
+                obs = [f"[Linux 沙箱执行结果 · {kind} · {'成功' if res.get('ok') else '报错'} · {res.get('elapsed_ms', 0)}ms]"]
+                if res.get("stdout"):
+                    obs.append(f"stdout:\n{res['stdout'][:1200]}")
+                if res.get("stderr"):
+                    obs.append(f"stderr:\n{res['stderr'][:900]}")
+                if img_placeholders:
+                    obs.append("已生成高清图像占位符（请直接嵌入到 <img src=\"...\" /> 中）：" + ", ".join(img_placeholders))
+                obs_lines.append("\n".join(obs))
+
+            messages.append({"role": "assistant", "content": reply_text})
+            messages.append({
+                "role": "user",
+                "content": (
+                    "\n\n".join(obs_lines)
+                    + "\n\n请基于以上 Linux 沙箱真实执行结果与图像占位符，直接输出最终完整回答"
+                    "（若为简介重点模式，请将全部结论、推导与 <img src=\"{{SANDBOX_IMG_1}}\" /> 排版为一个完整的 ```html ... ``` 视觉知识卡片，不再输出 <sandbox_python>/<sandbox_dot> 标签）。"
+                ),
+            })
+            reply_text = await _call_direct_llm(
+                base_url=base_url,
+                api_key=api_key,
+                model=model,
+                thinking_level=thinking_level,
+                messages=messages,
+                temperature=temperature,
+                json_mode=False,
+            )
+
+        reply_text = _substitute_sandbox_images(reply_text, sandbox_images)
         final_content = reply_text.strip()
         if web_search_note:
             final_content = f"{web_search_note}\n\n{final_content}"
-        # Always detect & render HTML sandbox cards when emitted (works in both 简介重点模式 & 常规模式)
+
         html_artifact = extract_html_artifact(reply_text)
+        # If the sandbox generated real figures but the AI forgot to wrap HTML or embed them, attach cleanly
+        if html_artifact and sandbox_images:
+            html_artifact = _substitute_sandbox_images(html_artifact, sandbox_images)
+            for idx, im in enumerate(sandbox_images, start=1):
+                uri = str(im.get("data_uri") or "")
+                if uri and uri not in html_artifact:
+                    fig_tag = f'<div style="margin:12px 0;text-align:center;"><img src="{uri}" alt="Linux沙箱图表{idx}" style="max-width:100%;border-radius:10px;border:1px solid #DCD8CC;" /></div>'
+                    if "</body>" in html_artifact.lower():
+                        html_artifact = re.sub(r"</body>", fig_tag + "</body>", html_artifact, count=1, flags=re.IGNORECASE)
+                    else:
+                        html_artifact += fig_tag
+
+        used_linux_katex = False
+        if html_artifact:
+            html_artifact, used_linux_katex = await compile_html_in_sandbox(html_artifact)
+
+        sandbox_trace = None
+        if sandbox_steps or used_linux_katex:
+            sandbox_trace = {
+                "runtime": sandbox_steps[-1]["runtime"] if sandbox_steps else ("docker_linux" if used_linux_katex else "local_python"),
+                "used_linux_katex": used_linux_katex,
+                "total_elapsed_ms": sum(s.get("elapsed_ms", 0) for s in sandbox_steps),
+                "image_count": len(sandbox_images),
+                "steps": sandbox_steps,
+            }
+
         return {
             "content": final_content,
             "html_artifact": html_artifact,
+            "sandbox_trace": sandbox_trace,
             "model_used": model,
             "thinking_level_used": thinking_level,
             "sources": [{"title": s["title"], "url": s["url"]} for s in web_sources],
@@ -1298,6 +1421,7 @@ async def chat_with_persona(
                 "请管理员在「设置 → 云端三通道模型配置」中检查对应通道的 Base URL、API Key 与模型配置。"
             ),
             "html_artifact": None,
+            "sandbox_trace": None,
             "model_used": model or "offline",
             "thinking_level_used": thinking_level,
             "sources": [],

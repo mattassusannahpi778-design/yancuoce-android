@@ -261,6 +261,29 @@ class MistakeRepository(
         }
     }
 
+    suspend fun deleteMistake(mistakeId: String): Boolean {
+        val target = db.mistakeDao().getByIdOnce(mistakeId) ?: return false
+        val now = System.currentTimeMillis()
+        db.mistakeDao().upsert(target.copy(deleted = true, updatedAtEpochMs = now))
+        if (target.taxonomyNodeId.isNotBlank()) {
+            val remaining = db.mistakeDao().getByTaxonomyNodeOnce(target.taxonomyNodeId)
+                .filter { !it.deleted && it.id != target.id }
+            val node = db.taxonomyDao().getById(target.taxonomyNodeId)
+            if (node != null) {
+                db.taxonomyDao().upsert(
+                    node.copy(
+                        mistakeCount = remaining.size,
+                        deleted = remaining.isEmpty(),
+                        updatedAtEpochMs = now,
+                    )
+                )
+            }
+        }
+        val settings = prefs.settingsFlow.first()
+        runCatching { api.deleteMistakeRemote(settings, mistakeId) }
+        return true
+    }
+
     suspend fun recordReview(mistakeId: String, rating: Int, timeSpentSec: Int = 60): Double {
         val current = db.mistakeDao().getByIdOnce(mistakeId) ?: return 1.0
         val now = System.currentTimeMillis()

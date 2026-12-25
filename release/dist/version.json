@@ -1,20 +1,19 @@
 {
-    "versionCode":  17,
-    "versionName":  "1.0.16",
-    "releaseDate":  "2026-12-24",
-    "mandatory":  false,
-    "changelog":  [
-                      "AI 问答新增嵌入式隔离 HTML 视觉沙箱（简介重点模式启用 answer-me-with-html 卡片渲染，内置离线 KaTeX 与自动高度），并全面升级 GFM 表格/分割线排版",
-                      "彻底修复手机端长回答变空白（Android 10+ 硬件加速 + 长文本安全分段）及切换模式自动开启新会话",
-                      "新增全端「公式默写库」模块：完整内置 108 题考研数学核心公式默写大全 + 53 题 26 版一见一想（支持抽背、进度持久化与手机/平板手写默写草稿纸）",
-                      "升级 3D 首页为六种动态天气与对应环境音效（自动 / 晴天 / 微雨 / 暴雨 / 冰雹 / 飘雪）",
-                      "新增管理员「月度总结报告签发」（单月数据严格隔离，与年度签发并存）并修复真题选择题「重选」后残留高亮及解析未收起问题"
-                  ],
-    "sha256":  "24ee62ef3d29748264ceba94a84bed56e7dfc0eb864eaa78a165068fbff4347d",
-    "fileSizeBytes":  13526071,
-    "downloadUrls":  [
-                         "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
-                         "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
-                         "https://gh-proxy.com/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk"
-                     ]
+  "versionCode": 18,
+  "versionName": "1.0.17",
+  "releaseDate": "2026-12-25",
+  "mandatory": false,
+  "changelog": [
+    "3D 首页「晴天」模式重做：蔚蓝晴空、3D 炽白暖阳太阳光球与柔光日晕、干燥阳光路面与真实建筑日照阴影，告别黑夜底色",
+    "复习模块（Windows 桌面端 + Android 手机/平板端 + 云端）新增错题删除功能与二次确认弹窗，删除后全端实时同步并自动更新考点统计",
+    "AI 问答接入真实「隔离 Linux 容器执行沙箱」（Debian 12 + Python/Matplotlib/SymPy/Graphviz/服务端 KaTeX + 中文字体）与执行日志查看，同时根治 HTML 沙箱 KaTeX 重影及不等式（< / >）乱码",
+    "Windows 桌面端与 Android 平板端左侧导航栏全新升级为 iOS 级「液态玻璃」质感：实时渐变模糊背景折射、弹簧物理滑动透镜与光标高光跟随"
+  ],
+  "sha256": "be1c1d6d4726fcc01bad89dedecc2e0175ef7cf6d6c8dbdebf21b734820e12f7",
+  "fileSizeBytes": 13528931,
+  "downloadUrls": [
+    "https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
+    "https://ghfast.top/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk",
+    "https://gh-proxy.com/https://github.com/mattassusannahpi778-design/yancuoce-android/releases/latest/download/yancuoce-release.apk"
+  ]
 }

@@ -403,9 +403,14 @@ const U = {
   uTime: { value: 0 },
   uFlash: { value: 0 },                                             // 闪电强度
   uFlashDir: { value: new THREE.Vector3(-0.42, 0.74, -0.52).normalize() },
-  uAmbient: { value: new THREE.Color(0.010, 0.014, 0.026) },        // 夜空环境光
+  uAmbient: { value: new THREE.Color(0.010, 0.014, 0.026) },        // 天空环境光
   uDisplay: { value: new THREE.Color(0.60, 0.58, 0.54) },           // 展柜灯（只照剖切面与台座）
   uHorizon: { value: new THREE.Color(0.016, 0.021, 0.034) },
+  uSunny: { value: 0.0 },                                           // 晴天白昼权重 (0 夜 → 1 晴朗白昼)
+  uSnow: { value: 0.0 },                                            // 飘雪冬夜权重
+  uWetness: { value: 1.0 },                                         // 地面潮湿/积水/涟漪权重 (晴天完全晒干 = 0)
+  uSunDir: { value: new THREE.Vector3(-0.34, 0.24, -0.91).normalize() },
+  uSunSkyDir: { value: new THREE.Vector3(-0.22, -0.02, -0.975).normalize() }, // 穹顶可见太阳方位（适配俯视微缩视角）
   uLP: { value: Array.from({ length: NL }, () => new THREE.Vector4(0, -50, 0, 1)) },   // 点光：xyz + 作用半径
   uLC: { value: Array.from({ length: NL }, () => new THREE.Vector3()) },               // 点光：颜色×强度
   uSpotPos: { value: [0, 1, 2].map(() => new THREE.Vector3(0, -50, 0)) },               // 车灯：位置
@@ -506,10 +511,23 @@ flashLight.shadow.autoUpdate = false;      // 只在闪电时刷新阴影贴图
 flashLight.shadow.needsUpdate = true;
 scene.add(flashLight); scene.add(flashLight.target);
 
-// 晴天暖阳主光源（切换晴天时平滑亮起，营造通透金色天光）
-const sunLight = new THREE.DirectionalLight(0xfff0d4, 0);
-sunLight.position.set(34, 48, 28);
+// 晴天暖阳主光源（切换晴天时平滑亮起，投射清晰白昼建筑阴影）
+const sunLight = new THREE.DirectionalLight(0xfff4dc, 0);
+sunLight.position.set(-22, 34, -46);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(LOW ? 1024 : 2048, LOW ? 1024 : 2048);
+{
+  const sc = sunLight.shadow.camera;
+  sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 10; sc.far = 120;
+}
+sunLight.shadow.bias = -0.001;
+sunLight.shadow.normalBias = 0.04;
 scene.add(sunLight); scene.add(sunLight.target);
+
+// 晴天柔和天空补光（消除建筑背光面死黑）
+const dayFillLight = new THREE.DirectionalLight(0x9bd2ff, 0);
+dayFillLight.position.set(28, 22, 32);
+scene.add(dayFillLight); scene.add(dayFillLight.target);
 
 // 地面解析光源：0-11 灯管（每根 2 个采样点）；12-15 橱窗；16 售货机；17 灯箱；18-20 尾灯（动态）
 {
@@ -543,6 +561,10 @@ const groundShader = {
     uniform float uFlash;
     uniform vec3 uFlashDir;
     uniform vec3 uAmbient;
+    uniform float uSunny;
+    uniform float uSnow;
+    uniform float uWetness;
+    uniform vec3 uSunDir;
     uniform vec4 uLP[NL];
     uniform vec3 uLC[NL];
     uniform vec3 uSpotPos[3];
@@ -621,17 +643,22 @@ const groundShader = {
       albedo = mix(albedo, dirtC, dirt);
       albedo = mix(albedo, mix(vec3(0.40, 0.40, 0.38), vec3(0.44, 0.34, 0.07), center), mark * (1.0 - dirt));
 
-      // ── 积水：低洼处、手工布置的水洼、雨棚滴水线
+      // ── 积水：低洼处、手工布置的水洼、雨棚滴水线（晴天完全晒干，飘雪覆盖轻霜）
       float low = fbm(p * 0.40 + 3.7);
       float bl = max(max(blob(p, vec2(3.4, 7.4), 2.6), blob(p, vec2(-5.6, 8.6), 2.2)), max(blob(p, vec2(8.6, 5.2), 2.0), blob(p, vec2(0.5, 10.6), 1.8)));
       bl = max(bl, max(blob(p, vec2(8.2, -2.0), 1.7), blob(p, vec2(-3.0, 5.6), 1.5)));
       float drip = (1.0 - smoothstep(0.0, 0.30, abs(dCan - 0.14))) * (1.0 - shelter);
       float pud = smoothstep(0.53, 0.59, low + bl * 0.30 - shelter * 0.5 + drip * 0.22);
-      pud = max(pud, drip * 0.85) * (1.0 - 0.7 * smoothstep(0.3, 0.8, dirt));
-      float wet = mix(0.55, 1.0, 1.0 - shelter);
+      pud = max(pud, drip * 0.85) * (1.0 - 0.7 * smoothstep(0.3, 0.8, dirt)) * uWetness;
+      float wet = mix(0.55, 1.0, 1.0 - shelter) * uWetness;
 
-      // ── 法线：雨滴涟漪 + 沥青颗粒
-      float rainAmt = (1.0 - shelter) * (0.35 + 0.65 * pud);
+      // 飘雪薄霜与晴天干燥提亮反照率
+      float frostMask = uSnow * (1.0 - shelter * 0.88) * smoothstep(0.32, 0.72, low + 0.22 * vnoise(p * 1.4));
+      albedo = mix(albedo, vec3(0.72, 0.78, 0.88), frostMask * 0.65);
+      albedo = mix(albedo, albedo * vec3(1.45, 1.40, 1.32) + vec3(0.032, 0.030, 0.026), uSunny);
+
+      // ── 法线：雨滴涟漪 + 沥青颗粒（晴天/飘雪无水波涟漪）
+      float rainAmt = (1.0 - shelter) * (0.35 + 0.65 * pud) * uWetness;
       vec2 rip = (rippleLayer(p, 2.3, 0.0) + rippleLayer(p, 3.9, 17.0) + rippleLayer(p, 6.1, 41.0)) * rainAmt;
       vec2 grit = (hash22(floor(p * 55.0)) - 0.5) * (1.0 - pud) * (1.0 - smoothstep(12.0, 46.0, dist));
       vec3 N = normalize(vec3(rip.x * 0.30 + grit.x * 0.22, 1.0, rip.y * 0.30 + grit.y * 0.22));
@@ -641,33 +668,43 @@ const groundShader = {
       for (int i = 0; i < NOCC; i++) ao *= 0.35 + 0.65 * smoothstep(-0.05, 0.6, sdBox2(p - uOcc[i].xy, uOcc[i].zw));
       for (int i = 0; i < 3; i++) ao *= 0.22 + 0.78 * smoothstep(-0.25, 0.95, sdBox2(p - uCar[i].xy, uCar[i].zw));
 
-      // ── 漫反射光照
+      // ── 漫反射光照（晴天白昼自动弱化人造夜灯，叠加真实太阳方向光与建筑投影）
+      float nightLampMul = mix(1.0, 0.20, uSunny);
       vec3 E = vec3(0.0);
       for (int i = 0; i < NL; i++) {
         vec3 L = uLP[i].xyz - vWorld;
         float d2 = dot(L, L);
         float r = uLP[i].w;
         float w = clamp(1.0 - d2 * d2 / (r * r * r * r), 0.0, 1.0);
-        E += uLC[i] * (w * w / (d2 + 0.6)) * max(L.y, 0.0) * inversesqrt(d2);
+        E += uLC[i] * nightLampMul * (w * w / (d2 + 0.6)) * max(L.y, 0.0) * inversesqrt(d2);
       }
       for (int i = 0; i < 3; i++) {
         vec3 L = uSpotPos[i] - vWorld;
         float d2 = dot(L, L);
         float d = sqrt(d2);
         float cone = smoothstep(uSpotCone.x, uSpotCone.y, dot(-L, uSpotDir[i]) / d);
-        E += uSpotCol[i] * (cone / (d2 + 1.0)) * clamp(1.0 - d2 / 500.0, 0.0, 1.0) * max(L.y, 0.0) / d;
+        E += uSpotCol[i] * mix(1.0, 0.06, uSunny) * (cone / (d2 + 1.0)) * clamp(1.0 - d2 / 500.0, 0.0, 1.0) * max(L.y, 0.0) / d;
       }
       E *= ao;
       // 闪电：带解析投影的平行光
       float sh = 1.0;
       for (int i = 0; i < NBOX; i++) sh *= 1.0 - boxShadow(vWorld + vec3(0.0, 0.03, 0.0), uFlashDir, uBoxMin[i], uBoxMax[i]);
       E += uFlash * vec3(0.70, 0.80, 1.0) * (2.2 * max(uFlashDir.y, 0.0) * sh + 0.25);
+      // 晴天白昼暖阳平行光（含雨棚/便利店/车辆真实日照阴影）
+      if (uSunny > 0.01) {
+        float sunSh = 1.0;
+        vec3 sDir = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.42), uSunDir.z));
+        for (int i = 0; i < NBOX; i++) sunSh *= 1.0 - boxShadow(vWorld + vec3(0.0, 0.04, 0.0), sDir, uBoxMin[i], uBoxMax[i]);
+        vec3 sunDirect = vec3(1.55, 1.38, 1.12) * max(dot(N, sDir), 0.0) * (0.28 + 0.72 * sunSh);
+        vec3 skyDiffuse = vec3(0.55, 0.74, 0.98) * (0.58 + 0.42 * ao);
+        E += uSunny * (sunDirect + skyDiffuse);
+      }
 
       vec3 col = albedo * (E + uAmbient);
       col = mix(col, col * 0.5, pud);
 
-      // ── 平面反射：积水处清晰如镜，潮湿处沿视线方向拉长成光带
-      float rough = mix(mix(0.42, 0.20, wet), 0.02, pud);
+      // ── 平面反射：积水处清晰如镜，晴天干燥路面基本消除湿滑倒影
+      float rough = mix(mix(0.68, 0.20, wet), 0.02, pud);
       rough = mix(rough, 0.55, shelter * (1.0 - pud) * max(pad, walk));
       vec2 uv = vUv.xy / vUv.w + N.xz * 0.045;
       float lod = rough * 7.0;
@@ -677,7 +714,7 @@ const groundShader = {
       for (int k = -2; k <= 2; k++) refl += textureLod(tDiffuse, uv + vec2(0.0, (float(k) + j) * streak * 0.5), lod).rgb;
       refl *= 0.2;
       float fres = mix(0.05, 1.0, pow(1.0 - max(dot(N, V), 0.0), 3.0));
-      col += refl * fres * mix(0.22 * wet, 1.0, pud);
+      col += refl * fres * mix(0.22 * wet, 1.0, pud) * mix(1.0, 0.08, uSunny);
 
       gl_FragColor = vec4(col, 1.0);
       #include <tonemapping_fragment>
@@ -885,12 +922,12 @@ pb.box(0, -DEPTH - 0.3, 0, 25.4, 0.6, 25.4, [0.020, 0.020, 0.023]);
 }
 scene.add(new THREE.Mesh(pb.build(), matPipe));
 
-// 桌面：展柜灯下的一圈微光 + 台座接触阴影，远处融入地平线
+// 桌面：夜间暗黑展台 → 晴天切换为通透明亮的日光晴空展台（与蓝天暖阳地平线无缝融合）
 {
   const table = new THREE.Mesh(
     new THREE.CircleGeometry(600, 72),
     new THREE.ShaderMaterial({
-      uniforms: { uFlash: U.uFlash, uHorizon: U.uHorizon, uDisplay: U.uDisplay },
+      uniforms: { uFlash: U.uFlash, uHorizon: U.uHorizon, uDisplay: U.uDisplay, uSunny: U.uSunny, uSnow: U.uSnow, uSunDir: U.uSunDir },
       vertexShader: /* glsl */`
         varying vec3 vWorld;
         void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
@@ -898,6 +935,9 @@ scene.add(new THREE.Mesh(pb.build(), matPipe));
         uniform float uFlash;
         uniform vec3 uHorizon;
         uniform vec3 uDisplay;
+        uniform float uSunny;
+        uniform float uSnow;
+        uniform vec3 uSunDir;
         varying vec3 vWorld;
         ${GLSL_COMMON}
         void main() {
@@ -905,10 +945,30 @@ scene.add(new THREE.Mesh(pb.build(), matPipe));
           float sd = sdBox2(vWorld.xz, vec2(12.7));
           float sh = smoothstep(0.0, 7.0, sd);
           float pool = exp(-r * r / 1500.0);
-          vec3 col = vec3(0.034, 0.035, 0.038) * uDisplay * (0.22 + 1.25 * pool) * mix(0.16, 1.0, sh);
-          col += uFlash * vec3(0.6, 0.7, 1.0) * 0.06 * mix(0.3, 1.0, sh) * pool;
-          col = mix(col, uHorizon, smoothstep(80.0, 330.0, r));
-          col += uFlash * vec3(0.6, 0.7, 1.0) * 0.035;                // 闪电同样照亮桌面（与地平线同亮）
+          // 夜间黑曜石展台
+          vec3 nightCol = vec3(0.034, 0.035, 0.038) * uDisplay * (0.22 + 1.25 * pool) * mix(0.16, 1.0, sh);
+          nightCol += uFlash * vec3(0.6, 0.7, 1.0) * 0.06 * mix(0.3, 1.0, sh) * pool;
+          nightCol = mix(nightCol, uHorizon, smoothstep(80.0, 330.0, r));
+          nightCol += uFlash * vec3(0.6, 0.7, 1.0) * 0.035;
+          // 飘雪冰蓝雪原展台
+          vec3 snowCol = mix(vec3(0.10, 0.14, 0.22), vec3(0.18, 0.25, 0.38), pool) * mix(0.35, 1.0, sh);
+          snowCol = mix(snowCol, uHorizon, smoothstep(55.0, 220.0, r));
+          // 晴天明媚蔚蓝晴空与温暖金色地平线展台（告别灰暗阴天，呈现通透夏日晴空）
+          float sunSide = clamp(dot(normalize(vWorld.xz + vec2(0.001)), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0);
+          vec3 dayStudioNear = mix(vec3(0.32, 0.62, 0.94), vec3(0.76, 0.88, 0.98), pool * 0.58);
+          dayStudioNear += vec3(0.34, 0.22, 0.06) * pow(sunSide, 2.2) * 0.55;
+          // 底座下柔和日照接触投影（往太阳反方向微偏）
+          vec2 shPos = vWorld.xz + uSunDir.xz * 5.0;
+          float dayPlinthSh = smoothstep(-0.6, 8.5, sdBox2(shPos, vec2(12.8)));
+          dayStudioNear *= mix(0.58, 1.0, dayPlinthSh);
+          vec3 dayHorizon = mix(vec3(0.24, 0.60, 0.96), vec3(0.98, 0.90, 0.72), pow(sunSide, 2.6) * 0.58);
+          vec3 dayCol = mix(dayStudioNear, dayHorizon, smoothstep(22.0, 125.0, r));
+          // 远端空气透视上的太阳金色暖辉带
+          float sunGlint = pow(sunSide, 14.0) * smoothstep(20.0, 95.0, r) * (1.0 - smoothstep(130.0, 320.0, r));
+          dayCol += vec3(1.25, 0.92, 0.45) * sunGlint * 0.62;
+
+          vec3 col = mix(nightCol, snowCol, uSnow);
+          col = mix(col, dayCol, uSunny);
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -919,11 +979,11 @@ scene.add(new THREE.Mesh(pb.build(), matPipe));
   scene.add(table);
 }
 
-// 天空穹顶：真实的 3D 球壳，闪电时云层被照亮（不是绘制的背景图）
+// 天空穹顶：真实 3D 球壳，晴天呈现澄澈蔚蓝晴空 + 柔和云层 + 金色太阳光盘与光晕
 const dome = new THREE.Mesh(
   new THREE.SphereGeometry(700, 32, 16),
   new THREE.ShaderMaterial({
-    uniforms: { uFlash: U.uFlash, uFlashDir: U.uFlashDir, uHorizon: U.uHorizon, uTime: U.uTime },
+    uniforms: { uFlash: U.uFlash, uFlashDir: U.uFlashDir, uHorizon: U.uHorizon, uTime: U.uTime, uSunny: U.uSunny, uSunDir: U.uSunDir },
     vertexShader: /* glsl */`
       varying vec3 vDir;
       void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -932,16 +992,40 @@ const dome = new THREE.Mesh(
       uniform vec3 uFlashDir;
       uniform vec3 uHorizon;
       uniform float uTime;
+      uniform float uSunny;
+      uniform vec3 uSunDir;
       varying vec3 vDir;
       ${GLSL_COMMON}
       void main() {
         vec3 d = normalize(vDir);
         float h = max(d.y, 0.0);
-        vec3 col = uHorizon * mix(1.0, 0.22, pow(h, 0.45));
+        // 夜间 / 雨雪天穹
+        vec3 nightCol = uHorizon * mix(1.0, 0.22, pow(h, 0.45));
         float cl = fbm(d.xz / max(d.y + 0.4, 0.1) * 1.3 + vec2(uTime * 0.012, 0.0));
         float glow = pow(max(dot(normalize(d + vec3(0.0, 0.2, 0.0)), uFlashDir), 0.0), 2.5);
-        col += uFlash * vec3(0.50, 0.62, 1.0) * (0.10 + 1.5 * glow) * (0.25 + 1.1 * cl) * smoothstep(0.0, 0.30, d.y);
-        col += uFlash * vec3(0.60, 0.70, 1.0) * 0.035;            // 地平线处与桌面同亮，不留硬边
+        nightCol += uFlash * vec3(0.50, 0.62, 1.0) * (0.10 + 1.5 * glow) * (0.25 + 1.1 * cl) * smoothstep(0.0, 0.30, d.y);
+        nightCol += uFlash * vec3(0.60, 0.70, 1.0) * 0.035;
+
+        // 晴天白昼蓝天 + 太阳光盘 + 金色日冕散射 + 舒卷白云
+        float skyH = clamp((d.y + 0.08) / 1.08, 0.0, 1.0);
+        vec3 zenith = vec3(0.11, 0.42, 0.88);
+        vec3 midSky = vec3(0.32, 0.65, 0.96);
+        vec3 warmHoriz = vec3(0.84, 0.89, 0.95);
+        vec3 dayCol = mix(warmHoriz, midSky, smoothstep(0.0, 0.24, skyH));
+        dayCol = mix(dayCol, zenith, smoothstep(0.20, 0.85, skyH));
+        // 太阳光盘与米氏散射日冕
+        vec3 sunD = normalize(uSunDir);
+        float cosSun = max(dot(d, sunD), 0.0);
+        float sunDisc = smoothstep(0.9972, 0.9991, cosSun);
+        float sunCorona = pow(cosSun, 120.0) * 1.45 + pow(cosSun, 16.0) * 0.52 + pow(cosSun, 4.0) * 0.22;
+        dayCol += vec3(1.0, 0.84, 0.56) * sunCorona + vec3(4.5, 4.0, 3.1) * sunDisc;
+        // 阳光白云
+        float cloudN = fbm(d.xz / max(d.y + 0.32, 0.12) * 1.45 + vec2(uTime * 0.008, -uTime * 0.004));
+        float cloudMask = smoothstep(0.48, 0.78, cloudN) * smoothstep(-0.02, 0.22, d.y);
+        vec3 cloudCol = mix(vec3(0.96, 0.97, 1.0), vec3(1.0, 0.95, 0.85), pow(cosSun, 3.0));
+        dayCol = mix(dayCol, cloudCol, cloudMask * 0.62);
+
+        vec3 col = mix(nightCol, dayCol, uSunny);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -951,6 +1035,51 @@ const dome = new THREE.Mesh(
 dome.renderOrder = -10;
 dome.frustumCulled = false;
 scene.add(dome);
+
+// 晴天 3D 炽白暖金太阳光球与体积日晕（关闭色调压暗，呈现真正灿烂耀眼的白昼太阳！）
+const sunOrbGroup = new THREE.Group();
+const sunHaloMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(20, 20),
+  new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false,
+    uniforms: { uSunny: U.uSunny, uTime: U.uTime },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        vec4 center = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        vec3 toCam = normalize(cameraPosition - center.xyz);
+        vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
+        vec3 up = cross(toCam, right);
+        vec3 wp = center.xyz + right * position.x + up * position.y;
+        gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uSunny;
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float r = length(vUv);
+        float angle = atan(vUv.y, vUv.x);
+        // 太阳本体炽白暖金圆盘 + 柔边光晕 + 轻柔转动芒光
+        float disc = 1.0 - smoothstep(0.17, 0.22, r);
+        float innerGlow = exp(-r * r * 11.0);
+        float rays = 0.78 + 0.22 * sin(angle * 10.0 + uTime * 0.42) * cos(angle * 6.0 - uTime * 0.25);
+        float outerHalo = exp(-r * 2.8) * 0.68 * rays * (1.0 - smoothstep(0.75, 1.0, r));
+        vec3 discCol = vec3(1.0, 0.99, 0.92);
+        vec3 coronaCol = mix(vec3(1.0, 0.78, 0.30), vec3(1.0, 0.95, 0.72), innerGlow);
+        vec3 col = mix(coronaCol, discCol, clamp(disc + innerGlow * 0.55, 0.0, 1.0));
+        float alpha = clamp((disc + innerGlow * 0.85 + outerHalo) * uSunny, 0.0, 1.0);
+        gl_FragColor = vec4(col, alpha);
+      }`,
+  })
+);
+sunOrbGroup.add(sunHaloMesh);
+sunOrbGroup.position.set(-14.5, 11.2, -18.5);
+sunOrbGroup.visible = false;
+sunOrbGroup.layers.set(1);
+sunOrbGroup.renderOrder = 7;
+scene.add(sunOrbGroup);
 
 // ════════════════════════════════════════════════════════════════════════════
 // 5. 加油站：雨棚、油泵、便利店、室内、人影、招牌、电线杆、杂项
@@ -2271,7 +2400,7 @@ function update(t, dt) {
   U.uTime.value = t;
   const effWeather = resolveEffectiveWeather();
   const targetRain = targetRainIntensity(effWeather);
-  const lerpK = Math.min(1, dt * 2.1);
+  const lerpK = Math.min(1, dt * 4.2);
   fx.curRain += (targetRain - fx.curRain) * lerpK;
   fx.sunnyW += ((effWeather === 'sunny' ? 1 : 0) - fx.sunnyW) * lerpK;
   fx.snowW += ((effWeather === 'snow' ? 1 : 0) - fx.snowW) * lerpK;
@@ -2279,13 +2408,14 @@ function update(t, dt) {
   const rScale = fx.curRain;
 
   if (typeof rain !== 'undefined' && rain.userData.maxCount) {
-    rain.visible = rScale > 0.02;
-    rain.geometry.instanceCount = rScale > 0.02 ? Math.max(120, Math.floor(rain.userData.maxCount * rScale)) : 0;
+    const showRain = rScale > 0.04 && !(effWeather === 'sunny' && fx.sunnyW > 0.45);
+    rain.visible = showRain;
+    rain.geometry.instanceCount = showRain ? Math.max(120, Math.floor(rain.userData.maxCount * rScale)) : 0;
   }
   if (typeof splash !== 'undefined' && splash.userData.maxCount) {
-    const spAmt = Math.max(rScale, fx.hailW * 0.85);
-    splash.visible = spAmt > 0.02;
-    splash.geometry.instanceCount = spAmt > 0.02 ? Math.max(60, Math.floor(splash.userData.maxCount * spAmt)) : 0;
+    const spAmt = effWeather === 'sunny' ? 0 : Math.max(rScale, fx.hailW * 0.85);
+    splash.visible = spAmt > 0.04;
+    splash.geometry.instanceCount = spAmt > 0.04 ? Math.max(60, Math.floor(splash.userData.maxCount * spAmt)) : 0;
   }
   if (typeof curtain !== 'undefined') {
     curtain.visible = rScale > 0.34;
@@ -2301,6 +2431,9 @@ function update(t, dt) {
   if (typeof sunMotes !== 'undefined' && sunMotes.userData.maxCount) {
     sunMotes.visible = fx.sunnyW > 0.05;
     sunMotes.geometry.instanceCount = Math.floor(sunMotes.userData.maxCount * fx.sunnyW);
+  }
+  if (typeof spray !== 'undefined') {
+    spray.visible = rScale > 0.05;
   }
 
   const windMul = effWeather === 'snow' ? 0.45 : effWeather === 'sunny' ? 0.25 : (1.0 + fx.hailW * 0.8);
@@ -2339,10 +2472,13 @@ function update(t, dt) {
   storeLight.intensity = 20 + studyWarmBonus + fx.storePulse * 14;
   signLight.intensity = 12 + fx.signPulse * 14 + (fx.fuelBoost > 0 ? 5 : 0);
 
-  // 停靠轿车大灯双闪微交互
+  // 停靠轿车大灯双闪微交互（晴天白昼自动关弱车灯光柱，避免白天刺眼）
   const carBlink = fx.carFlash > 0 ? (1.0 + 1.6 * Math.abs(Math.sin(fx.carFlash * 14.0))) : 1.0;
-  spotParked.intensity = 80 * carBlink;
-  U.uSpotCol.value[0].set(HEAD.r, HEAD.g, HEAD.b).multiplyScalar(430 * carBlink);
+  const dayDimHead = effWeather === 'sunny' ? 0.04 : (1.0 - fx.sunnyW * 0.92);
+  spotParked.intensity = 80 * carBlink * dayDimHead;
+  U.uSpotCol.value[0].set(HEAD.r, HEAD.g, HEAD.b).multiplyScalar(430 * carBlink * dayDimHead);
+  beamParked.visible = (effWeather !== 'sunny' && fx.sunnyW < 0.35) || fx.carFlash > 0.05;
+  if (typeof glow !== 'undefined') glow.visible = effWeather !== 'sunny' && fx.sunnyW < 0.45;
 
   // 雨刷：晴天/飘雪停止摆动，雨/冰雹时随强度摆速
   const wipeSpeed = (rScale > 0.06 || fx.hailW > 0.1) ? (0.45 + 0.60 * Math.max(rScale, fx.hailW)) : 0.0;
@@ -2361,7 +2497,8 @@ function update(t, dt) {
   figWalker.position.y = 0.12 + 0.012 * Math.abs(Math.sin(t * 3.1));
   figWalker.rotation.y = Math.cos(t * walkRate) > 0 ? 0 : Math.PI;
 
-  // 公路上行驶的小车
+  // 公路上行驶的小车（晴天隐藏夜晚大灯光束）
+  if (carMove.children[2]) carMove.children[2].visible = fx.sunnyW < 0.72;
   if (drive.wait > 0) drive.wait -= dt;
   else {
     drive.x += drive.dir * drive.speed * dt;
@@ -2412,29 +2549,49 @@ function update(t, dt) {
   U.uFlash.value = I;
   flashLight.intensity = I * 9;
 
-  // 六种天气动态天光、环境光与暖阳主光插值
+  // 六种天气动态天光、环境光、太阳光球与干湿路面插值
+  U.uSunny.value = fx.sunnyW;
+  U.uSnow.value = fx.snowW;
+  U.uWetness.value = clamp(1.0 - fx.sunnyW - fx.snowW * 0.85, 0.0, 1.0);
+  sunOrbGroup.visible = fx.sunnyW > 0.04;
+  // 太阳随时间缓慢呼吸微移并始终保持在画面高位
+  sunOrbGroup.position.set(-14.5 + Math.sin(t * 0.08) * 1.2, 10.6 + Math.cos(t * 0.11) * 0.4, -18.5);
+  sunLight.position.set(-22, 34, -46);
+  sunLight.intensity = fx.sunnyW * 3.6;
+  dayFillLight.intensity = fx.sunnyW * 1.15;
+  // 晴天时将剖切展柜灯同步提亮为温暖日光
+  U.uDisplay.value.setRGB(
+    0.60 + 0.58 * fx.sunnyW + 0.12 * fx.snowW,
+    0.58 + 0.54 * fx.sunnyW + 0.16 * fx.snowW,
+    0.54 + 0.44 * fx.sunnyW + 0.24 * fx.snowW
+  );
   const calmSky = (1.0 - rScale) * 0.012;
-  const hR = (0.016 + calmSky * 0.5) * (1 - fx.sunnyW - fx.snowW) + 0.46 * fx.sunnyW + 0.055 * fx.snowW + 0.015 * fx.hailW;
-  const hG = (0.021 + calmSky * 0.9) * (1 - fx.sunnyW - fx.snowW) + 0.62 * fx.sunnyW + 0.088 * fx.snowW + 0.022 * fx.hailW;
-  const hB = (0.034 + calmSky * 1.6) * (1 - fx.sunnyW - fx.snowW) + 0.84 * fx.sunnyW + 0.145 * fx.snowW + 0.036 * fx.hailW;
+  const hR = (0.016 + calmSky * 0.5) * (1 - fx.sunnyW - fx.snowW) + 0.62 * fx.sunnyW + 0.085 * fx.snowW + 0.015 * fx.hailW;
+  const hG = (0.021 + calmSky * 0.9) * (1 - fx.sunnyW - fx.snowW) + 0.80 * fx.sunnyW + 0.135 * fx.snowW + 0.022 * fx.hailW;
+  const hB = (0.034 + calmSky * 1.6) * (1 - fx.sunnyW - fx.snowW) + 0.98 * fx.sunnyW + 0.220 * fx.snowW + 0.036 * fx.hailW;
   U.uHorizon.value.set(hR, hG, hB);
   U.uAmbient.value.set(
-    0.010 + 0.135 * fx.sunnyW + 0.028 * fx.snowW + 0.008 * fx.hailW,
-    0.014 + 0.148 * fx.sunnyW + 0.038 * fx.snowW + 0.012 * fx.hailW,
-    0.026 + 0.165 * fx.sunnyW + 0.062 * fx.snowW + 0.022 * fx.hailW
+    0.010 + 0.34 * fx.sunnyW + 0.045 * fx.snowW + 0.008 * fx.hailW,
+    0.014 + 0.38 * fx.sunnyW + 0.060 * fx.snowW + 0.012 * fx.hailW,
+    0.026 + 0.44 * fx.sunnyW + 0.095 * fx.snowW + 0.022 * fx.hailW
   );
   scene.background.setRGB(
-    0.016 + 0.24 * fx.sunnyW + 0.022 * fx.snowW,
-    0.020 + 0.39 * fx.sunnyW + 0.038 * fx.snowW,
-    0.040 + 0.62 * fx.sunnyW + 0.078 * fx.snowW
+    0.016 + 0.40 * fx.sunnyW + 0.045 * fx.snowW,
+    0.020 + 0.66 * fx.sunnyW + 0.075 * fx.snowW,
+    0.040 + 0.92 * fx.sunnyW + 0.145 * fx.snowW
   );
-  sunLight.intensity = fx.sunnyW * 2.35;
   hemi.color.setRGB(
-    0.23 + 0.68 * fx.sunnyW + 0.30 * fx.snowW,
-    0.30 + 0.62 * fx.sunnyW + 0.36 * fx.snowW,
-    0.47 + 0.48 * fx.sunnyW + 0.42 * fx.snowW
+    0.23 + 0.72 * fx.sunnyW + 0.35 * fx.snowW,
+    0.30 + 0.66 * fx.sunnyW + 0.40 * fx.snowW,
+    0.47 + 0.50 * fx.sunnyW + 0.45 * fx.snowW
   );
-  hemi.intensity = 0.5 + (1.0 - rScale) * 0.25 + fx.sunnyW * 1.35 + fx.snowW * 0.62 + I * 4.5;
+  hemi.groundColor.setRGB(
+    0.03 + 0.36 * fx.sunnyW + 0.08 * fx.snowW,
+    0.035 + 0.32 * fx.sunnyW + 0.10 * fx.snowW,
+    0.05 + 0.26 * fx.sunnyW + 0.14 * fx.snowW
+  );
+  hemi.intensity = 0.5 + (1.0 - rScale) * 0.25 + fx.sunnyW * 2.1 + fx.snowW * 0.75 + I * 4.5;
+  renderer.toneMappingExposure = 1.05 + fx.sunnyW * 0.12;
   if (typeof bolt !== 'undefined') bolt.visible = I > 0.3;
 
   // 平滑相机复位 / 缩放插值

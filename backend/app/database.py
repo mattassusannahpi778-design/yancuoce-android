@@ -226,6 +226,7 @@ class ChatMessage(Base):
     model_used: Mapped[str] = mapped_column(String(128), default="")
     sources_json: Mapped[str] = mapped_column(Text, default="[]")
     search_queries_json: Mapped[str] = mapped_column(Text, default="[]")
+    sandbox_trace_json: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
@@ -273,6 +274,8 @@ async def init_db(target_engine=None) -> None:
             await conn.exec_driver_sql("ALTER TABLE chat_messages ADD COLUMN sources_json TEXT DEFAULT '[]'")
         if "search_queries_json" not in cmcols:
             await conn.exec_driver_sql("ALTER TABLE chat_messages ADD COLUMN search_queries_json TEXT DEFAULT '[]'")
+        if "sandbox_trace_json" not in cmcols:
+            await conn.exec_driver_sql("ALTER TABLE chat_messages ADD COLUMN sandbox_trace_json TEXT DEFAULT ''")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

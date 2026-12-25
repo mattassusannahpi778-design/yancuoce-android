@@ -267,6 +267,50 @@ export interface ChatSession {
   updated_at: string | null;
 }
 
+export interface SandboxStep {
+  kind: 'python' | 'dot' | string;
+  runtime: string;
+  ok: boolean;
+  elapsed_ms: number;
+  code: string;
+  stdout: string;
+  stderr: string;
+  image_count: number;
+}
+
+export interface SandboxTrace {
+  runtime: string;
+  used_linux_katex?: boolean;
+  total_elapsed_ms: number;
+  image_count: number;
+  steps: SandboxStep[];
+}
+
+export interface SandboxStatus {
+  ready: boolean;
+  runtime: string;
+  runtime_label: string;
+  docker_linux_active: boolean;
+  image: string;
+  elapsed_ms: number;
+  tools: Record<string, string | boolean | null>;
+  setup_command: string;
+}
+
+export interface SandboxTestResult {
+  status: SandboxStatus;
+  python_run: {
+    ok: boolean;
+    runtime: string;
+    elapsed_ms: number;
+    stdout: string;
+    stderr: string;
+    image_count: number;
+  };
+  used_linux_katex: boolean;
+  preview_html: string;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;
@@ -274,6 +318,7 @@ export interface ChatMessage {
   content: string;
   image_base64?: string | null;
   html_artifact?: string | null;
+  sandbox_trace?: SandboxTrace | null;
   persona_name?: string;
   model_used?: string;
   sources?: ChatSource[];

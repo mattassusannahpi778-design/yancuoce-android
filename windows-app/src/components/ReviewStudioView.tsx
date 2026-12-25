@@ -7,14 +7,17 @@ import {
   EyeOff,
   RefreshCw,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import type { DiagnosisResult, MistakeItem, VariantResult } from '../types';
 import { MathBlock, OptionsGrid } from './MathBlock';
+import { ModalDialog } from './ModalDialog';
 
 interface ReviewStudioViewProps {
   mistakes: MistakeItem[];
   initialMistakeId?: string | null;
   onSubmitReview: (mistakeId: string, rating: 1 | 2 | 3 | 4) => Promise<void>;
+  onDeleteMistake: (mistakeId: string) => Promise<void>;
   onDiagnose: (m: MistakeItem) => Promise<DiagnosisResult>;
   onGenerateVariant: (m: MistakeItem) => Promise<VariantResult>;
 }
@@ -23,6 +26,7 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
   mistakes,
   initialMistakeId,
   onSubmitReview,
+  onDeleteMistake,
   onDiagnose,
   onGenerateVariant,
 }) => {
@@ -30,6 +34,8 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(initialMistakeId || null);
   const [showSolution, setShowSolution] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<MistakeItem | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const [diagMap, setDiagMap] = useState<Record<string, DiagnosisResult>>({});
   const [varMap, setVarMap] = useState<Record<string, VariantResult>>({});
@@ -83,6 +89,17 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
       setShowSolution(false);
     } finally {
       setRatingBusy(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteItem) return;
+    setDeletingBusy(true);
+    try {
+      await onDeleteMistake(confirmDeleteItem.id);
+      setConfirmDeleteItem(null);
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -176,10 +193,31 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: m.is_recurring_flag ? 'var(--seal-vermilion)' : 'var(--cobalt)' }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: m.is_recurring_flag ? 'var(--seal-vermilion)' : 'var(--cobalt)', flex: 1, minWidth: 0 }}>
                       {m.specific_pattern}
                     </span>
                     {isDue && <span className="badge badge-seal">到期</span>}
+                    <button
+                      type="button"
+                      title="删除此复习题"
+                      aria-label="删除此复习题"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteItem(m);
+                      }}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--ink-muted)',
+                        cursor: 'pointer',
+                        padding: 4,
+                        borderRadius: 6,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Trash2 size={13.5} />
+                    </button>
                   </div>
                   <div
                     style={{
@@ -225,9 +263,20 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="tnum" style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                  已复盘 {current.fsrs_reps} 次 · 失手 {current.wrong_count} 次
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span className="tnum" style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                    已复盘 {current.fsrs_reps} 次 · 失手 {current.wrong_count} 次
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ color: 'var(--seal-vermilion)', borderColor: 'color-mix(in oklab, var(--seal-vermilion) 28%, var(--hairline))' }}
+                    onClick={() => setConfirmDeleteItem(current)}
+                  >
+                    <Trash2 size={13} />
+                    删除此错题
+                  </button>
+                </div>
               </div>
 
               <MathBlock content={current.stem_latex} fontSizePx={16} />
@@ -363,6 +412,38 @@ export const ReviewStudioView: React.FC<ReviewStudioViewProps> = ({
           </div>
         )}
       </main>
+
+      <ModalDialog
+        open={confirmDeleteItem !== null}
+        onClose={() => !deletingBusy && setConfirmDeleteItem(null)}
+        title="确认移出复习队列并删除错题"
+        maxWidth={440}
+      >
+        <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ fontSize: 13.5, lineHeight: 1.7, color: 'var(--ink-secondary)' }}>
+            确定要删除考点「<strong>{confirmDeleteItem?.specific_pattern}</strong>」下的这道错题吗？删除后将从 FSRS 复习队列和错题图谱移除，并同步到手机端与云端。
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={deletingBusy}
+              onClick={() => setConfirmDeleteItem(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn btn-seal"
+              disabled={deletingBusy}
+              onClick={handleConfirmDelete}
+            >
+              <Trash2 size={14} />
+              {deletingBusy ? '删除中…' : '确认删除'}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 };

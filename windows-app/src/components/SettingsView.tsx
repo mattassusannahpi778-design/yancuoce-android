@@ -8,13 +8,16 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { AdminChatModelEntry, AdminDualLlmConfig, UpdaterStatus, UserProfile } from '../types';
+import type { AdminChatModelEntry, AdminDualLlmConfig, SandboxStatus, SandboxTestResult, UpdaterStatus, UserProfile } from '../types';
 import {
   fetchAdminLlmModels,
+  fetchSandboxStatus,
   getAdminLlmConfig,
+  runAdminSandboxTest,
   updateAdminLlmConfig,
 } from '../lib/api';
 
@@ -97,10 +100,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [reportTarget, setReportTarget] = useState('');
   const [publishingReport, setPublishingReport] = useState(false);
 
+  // Real Linux Container Sandbox status & live self-test
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
+  const [sandboxTesting, setSandboxTesting] = useState(false);
+  const [sandboxTestRes, setSandboxTestRes] = useState<SandboxTestResult | null>(null);
+
   useEffect(() => {
     setNewUsername(user.username);
     setNewDisplay(user.display_name);
   }, [user.username, user.display_name]);
+
+  useEffect(() => {
+    if (!authToken) return;
+    fetchSandboxStatus(cloudBaseUrl, authToken)
+      .then((st) => setSandboxStatus(st))
+      .catch(() => {});
+  }, [cloudBaseUrl, authToken]);
 
   useEffect(() => {
     if (!isAdmin || !authToken) return;
@@ -219,6 +234,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onToast(err instanceof Error ? err.message : '保存模型配置失败');
     } finally {
       setSavingLlm(false);
+    }
+  };
+
+  const handleRunSandboxTest = async () => {
+    setSandboxTesting(true);
+    try {
+      const res = await runAdminSandboxTest(cloudBaseUrl, authToken);
+      setSandboxStatus(res.status);
+      setSandboxTestRes(res);
+      onToast(
+        res.python_run.ok
+          ? `Linux 沙箱自检通过（${res.python_run.runtime === 'docker_linux' ? 'Docker Linux 容器' : '隔离 Python'} · ${res.python_run.elapsed_ms}ms · 生成 ${res.python_run.image_count} 张图表）`
+          : `沙箱执行异常：${res.python_run.stderr.slice(0, 80)}`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '沙箱测试失败');
+    } finally {
+      setSandboxTesting(false);
     }
   };
 
@@ -762,6 +795,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {savingLlm ? '保存并热更新中…' : '保存三通道与联网搜索配置'}
               </button>
             </div>
+          </section>
+        )}
+
+        {/* Real Linux Execution Sandbox Monitor & Live Self-Test */}
+        {isAdmin && (
+          <section className="card" style={{ padding: 20 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
+                <Terminal size={17} color="var(--jade)" />
+                云端 Linux 容器执行沙箱（函数绘图 / 符号验算 / Graphviz / KaTeX）
+              </div>
+              <span className={`badge ${sandboxStatus?.docker_linux_active ? 'badge-jade' : 'badge-ochre'}`}>
+                {sandboxStatus?.docker_linux_active ? 'Docker Linux 容器已激活' : (sandboxStatus?.ready ? '本机 Python 沙箱模式' : '检测中…')}
+              </span>
+            </div>
+
+            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.7, marginBottom: 12 }}>
+              AI 问答在涉及函数曲线、积分区域、408 流程图或公式推导时，会真实调用香港服务器上的隔离 Linux 容器（无外网、限内存 512MB、只读根文件系统）执行 Python/Matplotlib/SymPy/Graphviz 与服务端 KaTeX 编译，彻底消除公式乱码与手绘变形。
+            </div>
+
+            {sandboxStatus && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                <span className="badge badge-neutral">Python {String(sandboxStatus.tools?.python || '—')}</span>
+                <span className={`badge ${sandboxStatus.tools?.matplotlib ? 'badge-jade' : 'badge-neutral'}`}>
+                  Matplotlib {sandboxStatus.tools?.matplotlib ? String(sandboxStatus.tools.matplotlib) : '未装'}
+                </span>
+                <span className={`badge ${sandboxStatus.tools?.sympy ? 'badge-jade' : 'badge-neutral'}`}>
+                  SymPy {sandboxStatus.tools?.sympy ? String(sandboxStatus.tools.sympy) : '未装'}
+                </span>
+                <span className={`badge ${sandboxStatus.tools?.numpy ? 'badge-jade' : 'badge-neutral'}`}>
+                  NumPy {sandboxStatus.tools?.numpy ? String(sandboxStatus.tools.numpy) : '未装'}
+                </span>
+                <span className={`badge ${sandboxStatus.tools?.graphviz_dot ? 'badge-jade' : 'badge-neutral'}`}>
+                  Graphviz {sandboxStatus.tools?.graphviz_dot ? '就绪' : '未装'}
+                </span>
+                <span className={`badge ${sandboxStatus.tools?.katex_cli ? 'badge-jade' : 'badge-neutral'}`}>
+                  Linux KaTeX {sandboxStatus.tools?.katex_cli ? '就绪' : '未装'}
+                </span>
+              </div>
+            )}
+
+            {!sandboxStatus?.docker_linux_active && (
+              <div
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 9,
+                  background: 'var(--paper-recessed)',
+                  fontSize: 12,
+                  color: 'var(--ink-secondary)',
+                  marginBottom: 12,
+                }}
+              >
+                在香港 Ubuntu 服务器执行一行命令即可一键安装完整 Debian 12 Linux 沙箱镜像：
+                <code style={{ display: 'block', marginTop: 4, fontFamily: 'var(--font-mono)', color: 'var(--cobalt)' }}>
+                  {sandboxStatus?.setup_command || 'bash /opt/yancuoce/backend/sandbox/setup_linux_sandbox.sh'}
+                </code>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-jade" disabled={sandboxTesting} onClick={handleRunSandboxTest}>
+                <Terminal size={14} />
+                {sandboxTesting ? 'Linux 沙箱实测执行中…' : '一键实测 Linux 沙箱绘图与公式渲染'}
+              </button>
+            </div>
+
+            {sandboxTestRes && (
+              <div style={{ marginTop: 12, padding: 12, borderRadius: 10, border: '1px solid var(--hairline)', background: 'var(--paper-canvas)' }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: sandboxTestRes.python_run.ok ? 'var(--jade)' : 'var(--seal-vermilion)', marginBottom: 6 }}>
+                  {sandboxTestRes.python_run.ok ? '✓ 沙箱实测通过' : '✗ 执行异常'} · {sandboxTestRes.python_run.elapsed_ms}ms · {sandboxTestRes.python_run.stdout.trim()}
+                </div>
+                {sandboxTestRes.preview_html && (
+                  <iframe
+                    title="Linux 沙箱实测结果"
+                    sandbox="allow-scripts"
+                    srcDoc={sandboxTestRes.preview_html}
+                    style={{ width: '100%', height: 320, border: '1px solid var(--hairline)', borderRadius: 8, background: '#F6F4EE' }}
+                  />
+                )}
+              </div>
+            )}
           </section>
         )}
 

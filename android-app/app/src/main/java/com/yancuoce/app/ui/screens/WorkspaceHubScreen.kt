@@ -52,6 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.yancuoce.app.data.local.ExamPaperEntity
@@ -148,98 +151,148 @@ fun WorkspaceHubScreen(
         val isTablet = maxWidth >= 720.dp
 
         if (isTablet) {
-            // Desktop-Class Left Navigation Rail for Android Tablets!
+            // iOS 26 Liquid Glass Floating Navigation Rail for Android Tablets!
+            val railItems = listOf<Pair<String, ImageVector>>(
+                "真题" to Icons.AutoMirrored.Outlined.MenuBook,
+                "公式" to Icons.Outlined.Functions,
+                "录题" to Icons.Outlined.CameraAlt,
+                "图谱" to Icons.Outlined.AccountTree,
+                "问答" to Icons.Outlined.ChatBubbleOutline,
+            )
+            val pillOffsetY by animateDpAsState(
+                targetValue = (activeSegment * 60).dp,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                label = "tablet_liquid_pill",
+            )
+            val auraBrush = Brush.verticalGradient(
+                colors = if (palette.isDark) {
+                    listOf(Color(0x382868D8), Color(0x2E5840C8), Color(0x30189888))
+                } else {
+                    listOf(Color(0x423884FF), Color(0x347C60FF), Color(0x382DCEB4))
+                },
+            )
+            val glassShellBrush = Brush.verticalGradient(
+                colors = if (palette.isDark) {
+                    listOf(Color(0xB8263044), Color(0x96182030), Color(0xB01E283A))
+                } else {
+                    listOf(Color(0xCCFFFFFF), Color(0x9EF5F8FF), Color(0xBAEEF3FC))
+                },
+            )
+            val glassPillBrush = Brush.verticalGradient(
+                colors = if (palette.isDark) {
+                    listOf(Color(0x5C74AEFF), Color(0x38588CE6))
+                } else {
+                    listOf(Color(0xF5FFFFFF), Color(0xD8DEECFF))
+                },
+            )
+
             Row(modifier = Modifier.fillMaxSize()) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .width(76.dp)
+                        .width(88.dp)
                         .fillMaxHeight()
-                        .background(palette.paperElevated)
-                        .padding(vertical = 14.dp, horizontal = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween,
+                        .background(auraBrush)
+                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(68.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        val railItems = listOf<Pair<String, ImageVector>>(
-                            "真题" to Icons.AutoMirrored.Outlined.MenuBook,
-                            "公式" to Icons.Outlined.Functions,
-                            "录题" to Icons.Outlined.CameraAlt,
-                            "图谱" to Icons.Outlined.AccountTree,
-                            "问答" to Icons.Outlined.ChatBubbleOutline,
-                        )
-                        railItems.forEachIndexed { idx, (label, icon) ->
-                            val selected = idx == activeSegment
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) palette.prussianCobaltSoft else palette.paperElevated,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) palette.prussianCobalt.copy(alpha = 0.35f) else palette.paperElevated,
-                                ),
+                        Box(
+                            modifier = Modifier
+                                .shadow(
+                                    elevation = if (palette.isDark) 14.dp else 10.dp,
+                                    shape = RoundedCornerShape(26.dp),
+                                    ambientColor = Color(0x331A4B8C),
+                                    spotColor = Color(0x2A1A4B8C),
+                                )
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(glassShellBrush)
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .width(58.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { activeSegment = idx },
+                                    .offset(y = pillOffsetY)
+                                    .size(width = 56.dp, height = 54.dp)
+                                    .shadow(6.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x281A4B8C))
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(glassPillBrush),
+                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        tint = if (selected) palette.prussianCobalt else palette.inkSecondary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) palette.prussianCobalt else palette.inkSecondary,
-                                    )
+                                railItems.forEachIndexed { idx, (label, icon) ->
+                                    val selected = idx == activeSegment
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 56.dp, height = 54.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) { activeSegment = idx },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = if (selected) palette.prussianCobalt else palette.inkSecondary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) palette.prussianCobalt else palette.inkSecondary,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        IconButton(
-                            onClick = onToggleTheme,
+                        Column(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.paperRecessed),
+                                .shadow(8.dp, RoundedCornerShape(22.dp), ambientColor = Color(0x241A4B8C))
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(glassShellBrush)
+                                .padding(vertical = 6.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = if (palette.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                contentDescription = "切换主题",
-                                tint = palette.inkPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.paperRecessed),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Tune,
-                                contentDescription = "系统与模型设置",
-                                tint = palette.inkPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            IconButton(
+                                onClick = onToggleTheme,
+                                modifier = Modifier.size(40.dp).clip(CircleShape),
+                            ) {
+                                Icon(
+                                    imageVector = if (palette.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                    contentDescription = "切换主题",
+                                    tint = palette.inkPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.size(40.dp).clip(CircleShape),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = "系统与模型设置",
+                                    tint = palette.inkPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
-                VerticalDivider(color = palette.hairline)
                 WorkspaceContent(modifier = Modifier.weight(1f).fillMaxHeight())
             }
         } else {

@@ -537,6 +537,16 @@ class CloudApiClient {
      *  2) YanCuoCe Cloud Backend `/api/v1/ai/classify-and-collect` (when signed in), OR
      *  3) Local Calibrated Fallback Engine (always succeeds even offline!).
      */
+    suspend fun deleteMistakeRemote(settings: UserSettings, mistakeId: String) = withContext(Dispatchers.IO) {
+        if (!settings.isLoggedIn) return@withContext
+        val req = Request.Builder()
+            .url("${settings.cloudBaseUrl.trimEnd('/')}/api/v1/mistakes/$mistakeId")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .delete()
+            .build()
+        executeJson(req)
+    }
+
     suspend fun classifyMistakeRemote(
         settings: UserSettings,
         subject: String,

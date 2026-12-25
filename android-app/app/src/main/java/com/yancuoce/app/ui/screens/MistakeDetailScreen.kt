@@ -24,7 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,9 +70,11 @@ fun MistakeDetailScreen(
     onRunDiagnosis: (MistakeEntity) -> Unit,
     onGenerateVariant: (MistakeEntity) -> Unit,
     onSubmitFsrs: (String, Int) -> Unit,
+    onDeleteMistake: (String) -> Unit = {},
 ) {
     val palette = LocalEditorialColors.current
     var showVariantAnswer by remember(variant) { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     if (mistake == null) {
         Box(Modifier.fillMaxSize().background(palette.paperCanvas), contentAlignment = Alignment.Center) {
@@ -122,7 +127,38 @@ fun MistakeDetailScreen(
                         Text("对比同类", color = palette.sealVermilion, style = MaterialTheme.typography.labelSmall)
                     }
                 }
+                IconButton(onClick = { showDeleteConfirm = true }) {
+                    Icon(
+                        Icons.Outlined.DeleteOutline,
+                        contentDescription = "删除此错题",
+                        tint = palette.sealVermilion,
+                    )
+                }
             }
+        }
+
+        if (showDeleteConfirm) {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirm = false },
+                title = { Text("确认删除此错题？") },
+                text = { Text("删除后将从 FSRS 复习队列和错题图谱移除，并同步到云端与电脑端。") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showDeleteConfirm = false
+                            onDeleteMistake(mistake.id)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.sealVermilion),
+                    ) {
+                        Text("确认删除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) {
+                        Text("取消")
+                    }
+                },
+            )
         }
 
         Column(

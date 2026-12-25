@@ -30,6 +30,7 @@ import {
   classifyAndCollectMistake,
   DEFAULT_CLOUD_URL,
   deleteExamPaper,
+  deleteMistake,
   diagnoseMistake,
   fetchAnnualReports,
   fetchExams,
@@ -76,7 +77,7 @@ const INITIAL_STORE: PersistedDesktopState = {
 export const App: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
   const [store, setStore] = useState<PersistedDesktopState>(INITIAL_STORE);
-  const [appVersion, setAppVersion] = useState('1.0.16');
+  const [appVersion, setAppVersion] = useState('1.0.17');
 
   const [activeTab, setActiveTab] = useState<MainTab>('feedback');
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('exams');
@@ -476,6 +477,28 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDeleteMistake = async (mistakeId: string) => {
+    const target = storeRef.current.mistakes.find((m) => m.id === mistakeId);
+    const nowIso = new Date().toISOString();
+    setStore((prev) => {
+      const nextMistakes = prev.mistakes.map((m) =>
+        m.id === mistakeId ? { ...m, deleted: true, updated_at: nowIso } : m
+      );
+      const nextNodes = prev.taxonomyNodes.map((n) => {
+        if (!target || n.id !== target.taxonomy_node_id) return n;
+        const left = nextMistakes.filter((m) => !m.deleted && m.taxonomy_node_id === n.id).length;
+        return { ...n, mistake_count: left, deleted: left === 0 ? true : n.deleted, updated_at: nowIso };
+      });
+      return { ...prev, mistakes: nextMistakes, taxonomyNodes: nextNodes };
+    });
+    try {
+      await deleteMistake(storeRef.current.cloudBaseUrl, storeRef.current.authToken, mistakeId);
+      showToast('已删除该错题并同步至云端');
+    } catch {
+      showToast('已在本地删除该错题，将在下次同步对齐云端');
+    }
+  };
+
   const handleSubmitReview = async (mistakeId: string, rating: 1 | 2 | 3 | 4) => {
     try {
       const res = await submitMistakeReview(store.cloudBaseUrl, store.authToken, mistakeId, rating, 60);
@@ -664,34 +687,51 @@ export const App: React.FC = () => {
           </div>
 
           {/* Wide-Screen Desktop Workspace */}
-          {activeTab === 'workspace' && (
+          {activeTab === 'workspace' && (() => {
+            const railItems: Array<{ id: WorkspaceSection; label: string; icon: React.ReactNode; badge?: number }> = [
+              { id: 'exams', label: '真题', icon: <BookOpen size={19} strokeWidth={2.05} /> },
+              { id: 'formulas', label: '公式', icon: <FileSpreadsheet size={19} strokeWidth={2.05} /> },
+              { id: 'capture', label: '录题', icon: <Camera size={19} strokeWidth={2.05} /> },
+              { id: 'atlas', label: '图谱', icon: <Network size={19} strokeWidth={2.05} /> },
+              { id: 'review', label: '复习', icon: <RotateCw size={19} strokeWidth={2.05} />, badge: dioramaStats.dueCount },
+              { id: 'chat', label: '问答', icon: <MessageSquareText size={19} strokeWidth={2.05} /> },
+              { id: 'settings', label: '设置', icon: <Settings size={19} strokeWidth={2.05} /> },
+            ];
+            const activeRailIndex = Math.max(0, railItems.findIndex((x) => x.id === workspaceSection));
+            return (
             <div className="workspace-shell">
-              <nav className="workspace-rail" aria-label="功能导航">
-                {(
-                  [
-                    { id: 'exams', label: '真题', icon: <BookOpen size={19} /> },
-                    { id: 'formulas', label: '公式', icon: <FileSpreadsheet size={19} /> },
-                    { id: 'capture', label: '录题', icon: <Camera size={19} /> },
-                    { id: 'atlas', label: '图谱', icon: <Network size={19} /> },
-                    { id: 'review', label: '复习', icon: <RotateCw size={19} />, badge: dioramaStats.dueCount },
-                    { id: 'chat', label: '问答', icon: <MessageSquareText size={19} /> },
-                    { id: 'settings', label: '设置', icon: <Settings size={19} /> },
-                  ] as Array<{ id: WorkspaceSection; label: string; icon: React.ReactNode; badge?: number }>
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`rail-btn ${workspaceSection === item.id ? 'active' : ''}`}
-                    onClick={() => setWorkspaceSection(item.id)}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                    {item.badge && item.badge > 0 ? (
-                      <span className="rail-dot tnum">{item.badge > 99 ? '99+' : item.badge}</span>
-                    ) : null}
-                  </button>
-                ))}
-              </nav>
+              <div className="liquid-rail-stage" data-section={workspaceSection}>
+                <div className="liquid-rail-aura" aria-hidden="true" />
+                <nav
+                  className="workspace-rail liquid-glass-rail"
+                  aria-label="功能导航"
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    e.currentTarget.style.setProperty('--gx', `${e.clientX - rect.left}px`);
+                    e.currentTarget.style.setProperty('--gy', `${e.clientY - rect.top}px`);
+                  }}
+                >
+                  <div
+                    className="liquid-pill-indicator"
+                    aria-hidden="true"
+                    style={{ transform: `translate3d(0, ${activeRailIndex * 56}px, 0)` }}
+                  />
+                  {railItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`rail-btn ${workspaceSection === item.id ? 'active' : ''}`}
+                      onClick={() => setWorkspaceSection(item.id)}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {item.badge && item.badge > 0 ? (
+                        <span className="rail-dot tnum">{item.badge > 99 ? '99+' : item.badge}</span>
+                      ) : null}
+                    </button>
+                  ))}
+                </nav>
+              </div>
 
               <div className="workspace-main">
                 {workspaceSection === 'exams' && (
@@ -751,6 +791,7 @@ export const App: React.FC = () => {
                     mistakes={store.mistakes}
                     initialMistakeId={reviewFocusMistakeId}
                     onSubmitReview={handleSubmitReview}
+                    onDeleteMistake={handleDeleteMistake}
                     onDiagnose={(m) =>
                       diagnoseMistake(store.cloudBaseUrl, store.authToken, {
                         mistake_id: m.id,
@@ -800,7 +841,8 @@ export const App: React.FC = () => {
                 )}
               </div>
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

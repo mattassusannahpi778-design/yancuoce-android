@@ -10,6 +10,8 @@ import type {
   MistakeItem,
   OcrExtractionResult,
   ReviewLogItem,
+  SandboxStatus,
+  SandboxTestResult,
   StudyDailyStat,
   TaxonomyNode,
   UserProfile,
@@ -247,6 +249,18 @@ export async function generateVariant(
   });
 }
 
+export async function deleteMistake(
+  baseUrl: string,
+  token: string,
+  mistakeId: string
+) {
+  return apiRequest<{ status: string; mistake_id: string }>(
+    baseUrl,
+    `/api/v1/mistakes/${encodeURIComponent(mistakeId)}`,
+    { method: 'DELETE', token, timeoutMs: 20000 }
+  );
+}
+
 export async function submitMistakeReview(
   baseUrl: string,
   token: string,
@@ -470,6 +484,22 @@ export async function adminDeletePersona(baseUrl: string, token: string, persona
     `/api/v1/admin/personas/${encodeURIComponent(personaId)}`,
     { method: 'DELETE', token, timeoutMs: 15000 }
   );
+}
+
+export async function fetchSandboxStatus(baseUrl: string, token: string): Promise<SandboxStatus> {
+  return apiRequest<SandboxStatus>(baseUrl, '/api/v1/sandbox/status', {
+    token,
+    timeoutMs: 20000,
+  });
+}
+
+export async function runAdminSandboxTest(baseUrl: string, token: string): Promise<SandboxTestResult> {
+  return apiRequest<SandboxTestResult>(baseUrl, '/api/v1/admin/sandbox/test', {
+    method: 'POST',
+    token,
+    body: {},
+    timeoutMs: 45000,
+  });
 }
 
 export async function fetchChatSessions(baseUrl: string, token: string): Promise<ChatSession[]> {
